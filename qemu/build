@@ -1,0 +1,10 @@
+# Only x86_64, no sound, no network backend: enough to test Kosmos ISOs.
+# The tarball ships the UEFI firmware (edk2) in pc-bios.
+patch -Np1 -i qemu-10.0.3-python_fixes-1.patch
+mkdir build
+cd build
+../configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	--target-list=x86_64-softmmu --audio-drv-list= --disable-docs \
+	--disable-fdt --disable-slirp
+make
+make DESTDIR="$1" install

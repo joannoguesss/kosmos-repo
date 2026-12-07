@@ -168,8 +168,9 @@ int main(int argc, char *argv[])
 
 	lid_fd = open_lid_device(name, sizeof(name));
 	if (lid_fd < 0) {
-		fprintf(stderr, "lidd: no lid switch found in " INPUT_DIR "\n");
-		return 1;
+		/* Desktops and VMs have no lid: nothing to watch. */
+		fprintf(stderr, "lidd: no lid switch found, nothing to do\n");
+		return 0;
 	}
 
 	/* World-readable lock file: anyone may take a shared lock on it. */
