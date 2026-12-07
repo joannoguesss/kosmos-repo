@@ -1,0 +1,130 @@
+.TH KPM 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+kpm \- the Kosmos package manager
+.SH SYNOPSIS
+.B kpm build
+.IR pkg ...
+.br
+.B kpm install
+.IR pkg ...
+.br
+.B kpm remove
+.IR pkg ...
+.br
+.B kpm list
+.br
+.B kpm update
+.SH DESCRIPTION
+.B kpm
+builds packages from recipes, installs them, keeps a list of the files
+each one owns, and removes them again.
+.TP
+.B build
+Download the sources, check their md5 sums, run the build script and
+pack the result into a tarball in the cache. Does not install.
+.TP
+.B install
+Install the packages, building them first if there is no tarball for
+the recipe version. Missing dependencies are installed first. When a
+newer version replaces an older one, files the new version no longer
+has are removed.
+.TP
+.B remove
+Delete every file of the package, unless another installed package
+also lists it. Refuses if an installed package depends on it.
+Directories are only removed when empty.
+.TP
+.B list
+Print the installed packages and their versions.
+.TP
+.B update
+Install every installed package whose recipe has a different version.
+.SH RECIPES
+A recipe is a directory named after the package, holding:
+.TP
+.B version
+One line, such as
+.BR 2.23 .
+.TP
+.B source
+One
+.I "url md5"
+pair per line, or a path relative to the recipe for a file kept in it
+(such as
+.IR files/foo.c ).
+Archives are unpacked into the build directory with their top
+directory stripped; other files, such as patches, are copied there.
+.TP
+.B depends
+Optional. One package name per line.
+.TP
+.B build
+An
+.BR sh (1)
+script, run with
+.B \-e
+inside the build directory. Its first argument is the DESTDIR to
+install into.
+.TP
+.B post-install
+Optional. An
+.BR sh (1)
+script run in
+.I /
+after the files are installed, for steps that only make sense on the
+live system. Not run when
+.B KPM_ROOT
+is set.
+.PP
+Lines may carry
+.B #
+comments.
+.SH EXAMPLE
+.nf
+$ cat /var/db/kosmos/repo/which/build
+\&./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+.fi
+.SH ENVIRONMENT
+.TP
+.B KPM_REPO
+Recipes. Default
+.IR /var/db/kosmos/repo .
+.TP
+.B KPM_CACHE
+Downloaded sources
+.RI ( src/ )
+and built packages
+.RI ( pkg/ ).
+Default
+.IR /var/cache/kosmos .
+.TP
+.B KPM_ROOT
+Where packages are installed. Default
+.IR / .
+The database lives in
+.IR $KPM_ROOT/var/db/kosmos/installed .
+.SH FILES
+.TP
+.I /var/db/kosmos/installed/<pkg>/
+.BR version ,
+.B files
+and
+.B depends
+of each installed package.
+.TP
+.I /tmp/kpm-<pkg>/
+Build directory, removed after a successful build.
+.SH NOTES
+Downloads are done by
+.BR ncp (1).
+Packages are built as the user running
+.BR kpm ,
+but their files are packed as owned by root.
+.SH BUGS
+Files under
+.I /etc
+are overwritten on install, like any other file.
+.SH AUTHOR
+Joan, for Kosmos Linux.

@@ -1,0 +1,2 @@
+# Rebuild the certificate stores; download certdata.txt the first time.
+/usr/sbin/make-ca -r || /usr/sbin/make-ca -g

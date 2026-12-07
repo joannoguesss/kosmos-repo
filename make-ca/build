@@ -1,0 +1,2 @@
+make DESTDIR="$1" install
+install -dm755 "$1/etc/ssl/local"

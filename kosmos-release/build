@@ -1,0 +1,9 @@
+install -Dm644 os-release  "$1/etc/os-release"
+install -Dm644 lsb-release "$1/etc/lsb-release"
+install -Dm644 issue       "$1/etc/issue"
+install -Dm644 motd        "$1/etc/motd"
+install -Dm644 logo-48.txt "$1/etc/kosmos/logo-48.txt"
+install -Dm644 logo-56.txt "$1/etc/kosmos/logo-56.txt"
+install -Dm644 fastfetch.jsonc "$1/etc/fastfetch/config.jsonc"
+# Wrapper in front of /usr/bin/fastfetch: picks the logo by width.
+install -Dm755 fastfetch   "$1/usr/local/bin/fastfetch"

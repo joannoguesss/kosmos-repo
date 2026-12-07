@@ -1,0 +1,31 @@
+{
+  "logo":
+    {
+      "type": "file-raw",
+      "source": "/etc/kosmos/logo-48.txt"
+    },
+
+  "modules": 
+    [
+      "title",
+      "separator",
+      "os",
+      "host",
+      "kernel",
+      "uptime",
+      "shell",
+      "display",
+      "terminal",
+      "terminalfont",
+      "cpu",
+      "gpu",
+      "memory",
+      "swap",
+      "disk",
+      "battery",
+      "locale",
+      "break",
+      "colors"
+    ]
+}
+

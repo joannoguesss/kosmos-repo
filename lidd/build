@@ -1,0 +1,8 @@
+cc -std=c99 -O2 -Wall -Wextra -pedantic -o lidd lidd.c
+install -Dm755 lidd "$1/usr/sbin/lidd"
+install -Dm755 caffeinate "$1/usr/bin/caffeinate"
+install -Dm754 lidd.init "$1/etc/rc.d/init.d/lidd"
+for l in rc3.d/S40lidd rc5.d/S40lidd rc0.d/K20lidd rc6.d/K20lidd; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/lidd "$1/etc/rc.d/$l"
+done

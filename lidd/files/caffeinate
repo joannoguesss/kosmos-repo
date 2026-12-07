@@ -1,0 +1,22 @@
+#!/bin/sh
+# caffeinate - keep Kosmos from suspending on its own.
+#
+# Usage: caffeinate            stay awake until Ctrl+C
+#        caffeinate command    stay awake while command runs
+#
+# It holds a shared lock on /run/lidd.lock; lidd does not suspend
+# while anyone holds it. Manual poweroff/suspend still work.
+
+LOCK=/run/lidd.lock
+
+if [ ! -e "$LOCK" ]; then
+	echo "caffeinate: lidd is not running" >&2
+	exit 1
+fi
+
+if [ $# -gt 0 ]; then
+	exec flock -s -o "$LOCK" "$@"
+fi
+
+echo "Kosmos will not suspend on its own. Press Ctrl+C to stop."
+exec flock -s -o "$LOCK" sleep infinity

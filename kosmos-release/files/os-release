@@ -1,0 +1,6 @@
+NAME="Kosmos Linux"
+VERSION="0.1"
+ID=kosmos
+VERSION_ID="0.1"
+PRETTY_NAME="Kosmos Linux 0.1"
+ANSI_COLOR="0;34"

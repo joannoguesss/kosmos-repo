@@ -1,0 +1,15 @@
+#!/bin/sh
+# Kosmos: run fastfetch with the logo that fits the terminal width.
+dir=/etc/kosmos
+cols=$(tput cols 2>/dev/null) || cols=80
+if [ "$cols" -ge 112 ]; then
+	set -- --logo-type file-raw --logo "$dir/logo-56.txt" "$@"
+elif [ "$cols" -ge 100 ]; then
+	set -- --logo-type file-raw --logo "$dir/logo-48.txt" "$@"
+elif [ "$cols" -ge 48 ]; then
+	set -- --logo-type file-raw --logo "$dir/logo-48.txt" \
+		--logo-position top "$@"
+else
+	set -- --logo none "$@"
+fi
+exec /usr/bin/fastfetch "$@"
