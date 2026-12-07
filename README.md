@@ -21,5 +21,6 @@ ncp https://github.com/joannoguesss/kosmos-repo/archive/main.tar.gz
 doas tar -xf main.tar.gz -C /var/db/kosmos/repo --strip-components=1
 ```
 
-Packages: dhcpcd, kosmos-release, kpm, libnl, libtasn1, lidd, make-ca,
-nano, ncp, opendoas, openssh, p11-kit, which, wpa_supplicant.
+Packages: cpio, dhcpcd, dosfstools, kosmos-release, kpm, libburn, libisoburn,
+libisofs, libnl, libtasn1, lidd, make-ca, mtools, nano, ncp, opendoas,
+openssh, p11-kit, squashfs-tools, which, wpa_supplicant.

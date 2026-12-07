@@ -1,0 +1,5 @@
+# Provides xorriso, needed by grub-mkrescue.
+./configure --prefix=/usr --disable-static --enable-pkg-check-modules
+make
+make DESTDIR="$1" install
+rm -f "$1/usr/share/info/dir"
