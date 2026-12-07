@@ -13,6 +13,9 @@
  *   post-install
  *             optional sh script run in / after installing to /
  *
+ * Files under /etc that already exist are kept; a differing packaged
+ * copy is saved as <file>.new.
+ *
  * Built packages are plain tarballs in $KPM_CACHE/pkg. The database of
  * installed packages is $KPM_ROOT/var/db/kosmos/installed/<name>/, with
  * the files "version", "files" and "depends".
@@ -506,6 +509,105 @@ static void remove_files(const struct list *files, const struct list *keep,
 	}
 }
 
+/* 1 if both files have the same bytes. */
+static int same_file(const char *a, const char *b)
+{
+	FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+	int ca, cb, same = fa && fb;
+
+	while (same) {
+		ca = getc(fa);
+		cb = getc(fb);
+		if (ca != cb)
+			same = 0;
+		else if (ca == EOF)
+			break;
+	}
+	if (fa)
+		fclose(fa);
+	if (fb)
+		fclose(fb);
+	return same;
+}
+
+/*
+ * Unpack pkg into root. Files under /etc that already exist are never
+ * overwritten: if the packaged copy differs it is put next to the old
+ * one as <file>.new.
+ */
+static void extract(const char *name, const char *pkg, const char *idir,
+		    const char *list)
+{
+	char keep[PATH_MAX], stage[PATH_MAX], p[PATH_MAX], q[PATH_MAX];
+	const char *dir = *root ? root : "/";
+	struct list files = read_lines(list), kept = { NULL, 0 };
+	struct stat st;
+	size_t i;
+	FILE *f;
+
+	pathf(keep, "%s/keep.tmp", idir);
+	f = fopen(keep, "w");
+	if (!f)
+		die("cannot write %s", keep);
+	for (i = 0; i < files.n; i++) {
+		const char *e = files.v[i];
+		size_t n = strlen(e);
+
+		if (strncmp(e, "./etc/", 6) != 0 || e[n - 1] == '/')
+			continue;
+		pathf(p, "%s/%s", root, e + 2);
+		if (lstat(p, &st) == 0 && S_ISREG(st.st_mode)) {
+			fprintf(f, "%s\n", e);
+			kept.n++;
+		}
+	}
+	if (fclose(f) != 0)
+		die("cannot write %s", keep);
+
+	{
+		char *argv[] = { "tar", "-xpf", (char *)pkg, "-C", (char *)dir,
+			"--no-overwrite-dir", "--keep-directory-symlink",
+			"--no-wildcards", "-X", keep, NULL };
+
+		if (!run(NULL, NULL, argv))
+			die("%s: cannot extract %s", name, pkg);
+	}
+
+	if (kept.n) {
+		pathf(stage, "/tmp/kpm-stage-%s", name);
+		rmrf(stage);
+		mkdirs(stage);
+		{
+			char *argv[] = { "tar", "-xpf", (char *)pkg, "-C", stage,
+				"--no-wildcards", "-T", keep, NULL };
+
+			if (!run(NULL, NULL, argv))
+				die("%s: cannot extract %s", name, pkg);
+		}
+		kept = read_lines(keep);
+		for (i = 0; i < kept.n; i++) {
+			const char *e = kept.v[i] + 2;
+
+			pathf(p, "%s/%s", stage, e);
+			pathf(q, "%s/%s", root, e);
+			if (same_file(p, q))
+				continue;
+			pathf(q, "%s/%s.new", root, e);
+			{
+				char *argv[] = { "cp", "-p", p, q, NULL };
+
+				if (!run(NULL, NULL, argv))
+					die("%s: cannot write %s", name, q);
+			}
+			msg("%s: kept /%s, new version in /%s.new", name, e, e);
+		}
+		free_list(&kept);
+		rmrf(stage);
+	}
+	free_list(&files);
+	unlink(keep);
+}
+
 static void install(const char *name, int depth, int force)
 {
 	char ver[256], old[256], rdir[PATH_MAX], idir[PATH_MAX];
@@ -541,18 +643,7 @@ static void install(const char *name, int depth, int force)
 		if (!run(NULL, tmp, argv))
 			die("%s: cannot read %s", name, pkg);
 	}
-	{
-		char *argv[] = { "tar", "-xpf", pkg, "-C",
-			(char *)(*root ? root : "/"),
-			"--no-overwrite-dir", "--keep-directory-symlink", NULL };
-
-		if (!run(NULL, NULL, argv)) {
-			unlink(tmp);
-			if (!upgrade)
-				rmdir(idir);
-			die("%s: cannot extract %s", name, pkg);
-		}
-	}
+	extract(name, pkg, idir, tmp);
 
 	/* On upgrade, drop the files the new version no longer has. */
 	oldfiles = read_lines(pathf(p, "%s/files", idir));

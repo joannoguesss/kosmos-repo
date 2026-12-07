@@ -27,7 +27,11 @@ pack the result into a tarball in the cache. Does not install.
 Install the packages, building them first if there is no tarball for
 the recipe version. Missing dependencies are installed first. When a
 newer version replaces an older one, files the new version no longer
-has are removed.
+has are removed. A file under
+.I /etc
+that already exists is never overwritten: if the packaged copy is
+different, it is written next to it as
+.IR file .new.
 .TP
 .B remove
 Delete every file of the package, unless another installed package
@@ -122,9 +126,5 @@ Downloads are done by
 Packages are built as the user running
 .BR kpm ,
 but their files are packed as owned by root.
-.SH BUGS
-Files under
-.I /etc
-are overwritten on install, like any other file.
 .SH AUTHOR
 Joan, for Kosmos Linux.

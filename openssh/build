@@ -1,0 +1,14 @@
+# Needs the sshd user and group (BLFS: uid/gid 50), created once by hand.
+./configure --prefix=/usr --sysconfdir=/etc/ssh \
+	--with-privsep-path=/var/lib/sshd --with-pid-dir=/run
+make
+make DESTDIR="$1" install
+install -m755 contrib/ssh-copy-id "$1/usr/bin/"
+install -m644 contrib/ssh-copy-id.1 "$1/usr/share/man/man1/"
+install -dm700 "$1/var/lib/sshd"
+# Kosmos bootscript, started after the network.
+install -Dm754 sshd.init "$1/etc/rc.d/init.d/sshd"
+for l in rc3.d/S30sshd rc5.d/S30sshd rc0.d/K30sshd rc6.d/K30sshd; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/sshd "$1/etc/rc.d/$l"
+done

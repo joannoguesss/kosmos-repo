@@ -10,6 +10,9 @@ Recipes for `kpm`, the Kosmos package manager. One directory per package:
 | `build` | `sh -e` script run in the unpacked source; `$1` is DESTDIR |
 | `post-install` | Optional `sh -e` script run in `/` after installing |
 
+Existing files under `/etc` are never overwritten: kpm writes the new copy
+as `<file>.new`.
+
 On the system the recipes live in `/var/db/kosmos/repo`. To get them there
 without git (Kosmos has no curl, so git cannot clone over HTTPS):
 
@@ -18,5 +21,5 @@ ncp https://github.com/joannoguesss/kosmos-repo/archive/main.tar.gz
 doas tar -xf main.tar.gz -C /var/db/kosmos/repo --strip-components=1
 ```
 
-Packages: dhcpcd, kosmos-release, kpm, libtasn1, lidd, make-ca, ncp,
-p11-kit, which.
+Packages: dhcpcd, kosmos-release, kpm, libnl, libtasn1, lidd, make-ca,
+nano, ncp, opendoas, openssh, p11-kit, which, wpa_supplicant.

@@ -1,0 +1,5 @@
+# No PAM on Kosmos: doas checks /etc/shadow itself. Must build as root
+# (the Makefile chowns the setuid binary).
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
