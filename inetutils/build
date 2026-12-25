@@ -1,0 +1,12 @@
+# gcc 15: declare tgetent properly
+sed -i 's/def HAVE_TERMCAP_TGETENT/ 1/' telnet/telnet.c
+./configure --prefix=/usr --bindir=/usr/bin --localstatedir=/var \
+	--disable-logger --disable-whois --disable-rcp --disable-rexec \
+	--disable-rlogin --disable-rsh --disable-servers
+make
+make DESTDIR="$1" install
+# Only root can install these setuid; kpm packs them as root.
+chmod 4755 "$1/usr/bin/ping" "$1/usr/bin/ping6" "$1/usr/bin/traceroute"
+mkdir -p "$1/usr/sbin"
+mv "$1/usr/bin/ifconfig" "$1/usr/sbin/ifconfig"
+rm -f "$1/usr/share/info/dir"

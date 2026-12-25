@@ -1,0 +1,16 @@
+# UEFI only (BLFS). Installing this package does not touch the disk's
+# boot loader: that takes grub-install, run by hand:
+#   grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable
+unset CFLAGS CPPFLAGS CXXFLAGS LDFLAGS
+echo depends bli part_gpt > grub-core/extra_deps.lst
+./configure --prefix=/usr --sysconfdir=/etc --disable-efiemu \
+	--with-platform=efi --target=x86_64 --disable-werror
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr/share/bash-completion/completions"
+mv "$1/etc/bash_completion.d/grub" "$1/usr/share/bash-completion/completions/"
+rmdir "$1/etc/bash_completion.d"
+# The Kosmos menu, to be copied to /boot/grub/grub.cfg by hand: kpm
+# would overwrite it there (it only protects /etc).
+install -Dm644 grub.cfg "$1/usr/share/kosmos/grub.cfg"
+rm -f "$1/usr/share/info/dir"

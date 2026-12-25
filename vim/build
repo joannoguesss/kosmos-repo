@@ -1,0 +1,11 @@
+echo '#define SYS_VIMRC_FILE "/etc/vimrc"' >> src/feature.h
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+ln -s vim "$1/usr/bin/vi"
+for m in "$1"/usr/share/man/man1/vim.1 "$1"/usr/share/man/*/man1/vim.1; do
+	ln -s vim.1 "${m%/*}/vi.1"
+done
+mkdir -p "$1/usr/share/doc"
+ln -s ../vim/vim91/doc "$1/usr/share/doc/vim-9.1.1629"
+install -Dm644 vimrc "$1/etc/vimrc"

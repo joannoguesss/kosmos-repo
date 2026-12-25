@@ -1,0 +1,52 @@
+# Only udev, taken out of the systemd sources.
+sed -e 's/GROUP="render"/GROUP="video"/' -e 's/GROUP="sgx", //' \
+	-i rules.d/50-udev-default.rules.in
+sed -i '/systemd-sysctl/s/^/#/' rules.d/99-systemd.rules.in
+sed -e '/NETWORK_DIRS/s/systemd/udev/' \
+	-i src/libsystemd/sd-network/network-util.h
+mkdir build
+cd build
+meson setup .. --prefix=/usr --buildtype=release -D mode=release \
+	-D dev-kvm-mode=0660 -D link-udev-shared=false \
+	-D logind=false -D vconsole=false
+helpers=$(grep "'name' :" ../src/udev/meson.build |
+	awk '{print $3}' | tr -d ",'" | grep -v udevadm)
+ninja udevadm systemd-hwdb \
+	$(ninja -n | grep -Eo '(src/(lib)?udev|rules.d|hwdb.d)/[^ ]*') \
+	$(realpath libudev.so --relative-to .) $helpers
+
+for d in hwdb.d rules.d network; do
+	install -d "$1/usr/lib/udev/$d" "$1/etc/udev/$d"
+done
+install -d "$1/usr/lib/pkgconfig" "$1/usr/share/pkgconfig" \
+	"$1/usr/include" "$1/usr/bin" "$1/usr/sbin" "$1/usr/share/man"
+install -m755 udevadm      "$1/usr/bin/"
+install -m755 systemd-hwdb "$1/usr/bin/udev-hwdb"
+ln -s ../bin/udevadm       "$1/usr/sbin/udevd"
+cp -a libudev.so libudev.so*[0-9]   "$1/usr/lib/"
+install -m644 ../src/libudev/libudev.h "$1/usr/include/"
+install -m644 src/libudev/*.pc      "$1/usr/lib/pkgconfig/"
+install -m644 src/udev/*.pc         "$1/usr/share/pkgconfig/"
+install -m644 ../src/udev/udev.conf "$1/etc/udev/"
+install -m644 rules.d/* ../rules.d/README "$1/usr/lib/udev/rules.d/"
+install -m644 $(find ../rules.d/*.rules -not -name '*power-switch*') \
+	"$1/usr/lib/udev/rules.d/"
+install -m644 hwdb.d/* ../hwdb.d/*.hwdb ../hwdb.d/README \
+	"$1/usr/lib/udev/hwdb.d/"
+install -m755 $helpers "$1/usr/lib/udev/"
+install -m644 ../network/99-default.link "$1/usr/lib/udev/network/"
+
+tar -xf ../udev-lfs-20230818.tar.xz
+make -f udev-lfs-20230818/Makefile.lfs DESTDIR="$1" install
+
+m="$1/usr/share/man"
+tar -xf ../systemd-man-pages-257.8.tar.xz --no-same-owner \
+	--strip-components=1 -C "$m" --wildcards '*/udev*' '*/libudev*' \
+	'*/systemd.link.5' '*/systemd-hwdb.8' '*/systemd-udevd.service.8'
+sed 's|systemd/network|udev/network|' \
+	"$m/man5/systemd.link.5" > "$m/man5/udev.link.5"
+sed 's/systemd\(\\\?-\)/udev\1/' \
+	"$m/man8/systemd-hwdb.8" > "$m/man8/udev-hwdb.8"
+sed 's|lib.*udevd|sbin/udevd|' \
+	"$m/man8/systemd-udevd.service.8" > "$m/man8/udevd.8"
+rm "$m"/man*/systemd*

@@ -1,0 +1,4 @@
+# No static libraries.
+sed -i '/install -m.*STA/d' libcap/Makefile
+make prefix=/usr lib=lib
+make prefix=/usr lib=lib RAISE_SETFCAP=no DESTDIR="$1" install

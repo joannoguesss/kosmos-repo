@@ -1,0 +1,7 @@
+./configure --prefix=/usr --disable-static \
+	--docdir=/usr/share/doc/pkgconf-2.5.1
+make
+make DESTDIR="$1" install
+ln -s pkgconf   "$1/usr/bin/pkg-config"
+ln -s pkgconf.1 "$1/usr/share/man/man1/pkg-config.1"
+find "$1" -name '*.la' -delete

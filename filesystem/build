@@ -1,0 +1,29 @@
+# The directories, symlinks and account files everything else goes into.
+# It must be the first package installed in a new root.
+cd "$1"
+mkdir -p boot/efi dev etc/opt etc/sysconfig home media/cdrom \
+	media/floppy mnt opt proc run srv sys lib64 \
+	usr/bin usr/lib/firmware usr/lib/locale usr/sbin usr/src \
+	usr/include usr/share usr/local/bin usr/local/include usr/local/lib \
+	usr/local/sbin usr/local/src \
+	var/cache var/lib/color var/lib/locate var/lib/misc var/local \
+	var/log var/mail var/opt var/spool
+for d in usr/share usr/local/share; do
+	mkdir -p $d/color $d/dict $d/doc $d/info $d/locale $d/man \
+		$d/misc $d/terminfo $d/zoneinfo
+	for n in 1 2 3 4 5 6 7 8; do
+		mkdir -p $d/man/man$n
+	done
+done
+install -d -m 750 root
+install -d -m 1777 tmp var/tmp
+ln -s usr/bin   bin
+ln -s usr/lib   lib
+ln -s usr/sbin  sbin
+ln -s /run      var/run
+ln -s /run/lock var/lock
+ln -s /proc/self/mounts etc/mtab
+cd -
+for f in fstab group hostname hosts inputrc passwd profile shells; do
+	install -m644 $f "$1/etc/$f"
+done

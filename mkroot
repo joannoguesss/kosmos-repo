@@ -1,0 +1,41 @@
+#!/bin/sh
+# mkroot - make a whole new Kosmos in a directory, out of the recipes.
+#
+# Usage: doas sh mkroot dir [package...]
+#
+# Installs base, kpm, kosmos-release and the packages given into dir
+# (building what has no tarball yet), then runs the post-install scripts
+# of the base system inside it, which kpm skips when KPM_ROOT is set.
+# dir must be new or made by mkroot: it never touches the running system.
+set -e
+
+[ $# -gt 0 ] || { echo "usage: mkroot dir [package...]" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "mkroot: must be root" >&2; exit 1; }
+mkdir -p "$1"
+root=$(cd "$1" && pwd -P)
+shift
+repo=${KPM_REPO:-/var/db/kosmos/repo}
+
+[ "$root" != / ] || { echo "mkroot: not on /" >&2; exit 1; }
+if [ -n "$(ls -A "$root")" ] && [ ! -d "$root/var/db/kosmos" ]; then
+	echo "mkroot: $root is not empty" >&2
+	exit 1
+fi
+
+KPM_ROOT=$root kpm install filesystem base kpm kosmos-release "$@"
+
+# The recipes go along, so that the new system can rebuild itself.
+mkdir -p "$root/var/db/kosmos/repo"
+cp -R "$repo/." "$root/var/db/kosmos/repo/"
+
+# The least a program expects of /dev; devtmpfs covers it at boot.
+[ -c "$root/dev/null" ]    || mknod -m 666 "$root/dev/null" c 1 3
+[ -c "$root/dev/console" ] || mknod -m 600 "$root/dev/console" c 5 1
+
+for p in $(sed 's/#.*//' "$repo/base/depends") base; do
+	if [ -f "$repo/$p/post-install" ]; then
+		echo "-> $p: post-install"
+		chroot "$root" /bin/sh -e "/var/db/kosmos/repo/$p/post-install"
+	fi
+done
+echo "-> $root is ready; set a root password, /etc/fstab and /etc/localtime"

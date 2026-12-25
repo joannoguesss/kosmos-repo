@@ -1,0 +1,5 @@
+# Firmware for the wifi card of the ThinkPad L480 (Intel 8265).
+install -Dm644 iwlwifi-8265-36.ucode \
+	"$1/usr/lib/firmware/iwlwifi-8265-36.ucode"
+install -Dm644 LICENCE.iwlwifi_firmware \
+	"$1/usr/share/licenses/iwlwifi-firmware/LICENCE.iwlwifi_firmware"

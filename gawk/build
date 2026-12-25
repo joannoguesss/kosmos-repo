@@ -1,0 +1,9 @@
+sed -i 's/extras//' Makefile.in
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+ln -s gawk.1 "$1/usr/share/man/man1/awk.1"
+install -d "$1/usr/share/doc/gawk-5.3.2"
+install -m644 doc/awkforai.txt doc/*.eps doc/*.pdf doc/*.jpg \
+	"$1/usr/share/doc/gawk-5.3.2/"
+rm -f "$1/usr/share/info/dir"

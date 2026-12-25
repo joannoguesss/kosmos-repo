@@ -1,0 +1,4 @@
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+rm "$1/usr/lib/libz.a"

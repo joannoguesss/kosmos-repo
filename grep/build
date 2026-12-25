@@ -1,0 +1,7 @@
+# No warning every time egrep or fgrep runs.
+sed -i "s/echo/#echo/" src/egrep.sh
+# pcre2 is not in the base: grep -P stays out even if it is installed.
+./configure --prefix=/usr --disable-perl-regexp
+make
+make DESTDIR="$1" install
+rm -f "$1/usr/share/info/dir"

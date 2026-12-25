@@ -1,0 +1,5 @@
+./configure --prefix=/usr --disable-static --docdir=/usr/share/doc/expat-2.7.1
+make
+make DESTDIR="$1" install
+install -m644 doc/*.html doc/*.css "$1/usr/share/doc/expat-2.7.1/"
+find "$1" -name '*.la' -delete

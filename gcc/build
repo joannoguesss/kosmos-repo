@@ -1,0 +1,20 @@
+# 64-bit libraries go in /usr/lib, not lib64.
+sed -e '/m64=/s/lib64/lib/' -i gcc/config/i386/t-linux64
+mkdir build
+cd build
+../configure --prefix=/usr LD=ld --enable-languages=c,c++ \
+	--enable-default-pie --enable-default-ssp --enable-host-pie \
+	--disable-multilib --disable-bootstrap --disable-fixincludes \
+	--with-system-zlib
+make
+make DESTDIR="$1" install
+ln -s ../bin/cpp "$1/usr/lib/cpp"
+ln -s gcc "$1/usr/bin/cc"
+ln -s gcc.1 "$1/usr/share/man/man1/cc.1"
+mkdir -p "$1/usr/lib/bfd-plugins"
+ln -s ../../libexec/gcc/x86_64-pc-linux-gnu/15.2.0/liblto_plugin.so \
+	"$1/usr/lib/bfd-plugins/liblto_plugin.so"
+mkdir -p "$1/usr/share/gdb/auto-load/usr/lib"
+mv "$1"/usr/lib/*gdb.py "$1/usr/share/gdb/auto-load/usr/lib/"
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

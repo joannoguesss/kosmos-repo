@@ -1,0 +1,6 @@
+# Without libcrypt.so.1: only old binaries ask for it.
+./configure --prefix=/usr --enable-hashes=strong,glibc \
+	--enable-obsolete-api=no --disable-static --disable-failure-tokens
+make
+make DESTDIR="$1" install
+find "$1" -name '*.la' -delete

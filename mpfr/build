@@ -1,0 +1,8 @@
+./configure --prefix=/usr --disable-static --enable-thread-safe \
+	--docdir=/usr/share/doc/mpfr-4.2.2
+make
+make html
+make DESTDIR="$1" install
+make DESTDIR="$1" install-html
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

@@ -1,0 +1,3 @@
+# libxcrypt has its own pages for these.
+rm man3/crypt*
+make -R GIT=false prefix=/usr DESTDIR="$1" install

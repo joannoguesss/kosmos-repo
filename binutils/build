@@ -1,0 +1,13 @@
+mkdir build
+cd build
+../configure --prefix=/usr --sysconfdir=/etc --enable-ld=default \
+	--enable-plugins --enable-shared --disable-werror \
+	--enable-64-bit-bfd --enable-new-dtags --with-system-zlib \
+	--enable-default-hash-style=gnu
+make tooldir=/usr
+make tooldir=/usr DESTDIR="$1" install
+cd "$1/usr/lib"
+rm -f libbfd.a libctf.a libctf-nobfd.a libgprofng.a libopcodes.a libsframe.a
+rm -rf "$1/usr/share/doc/gprofng"
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

@@ -1,0 +1,6 @@
+# native: built for the CPU it is compiled on.
+./configure --prefix=/usr --disable-static --with-gcc-arch=native
+make
+make DESTDIR="$1" install
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

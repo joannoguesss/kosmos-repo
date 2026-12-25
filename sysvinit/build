@@ -1,0 +1,9 @@
+patch -Np1 -i sysvinit-3.14-consolidated-1.patch
+make
+# /bin and /sbin are symlinks to /usr in Kosmos.
+mkdir -p "$1/usr/bin" "$1/usr/sbin"
+ln -s usr/bin  "$1/bin"
+ln -s usr/sbin "$1/sbin"
+make ROOT="$1" install
+rm "$1/bin" "$1/sbin"
+install -Dm644 inittab "$1/etc/inittab"

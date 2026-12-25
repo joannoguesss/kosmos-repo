@@ -1,0 +1,16 @@
+./configure --prefix=/usr --enable-shared --with-system-expat \
+	--enable-optimizations --without-static-libpython \
+	--without-ensurepip
+make
+make DESTDIR="$1" install
+# pip, from the copy that comes with python. "make install" would skip it
+# on a system that already has pip.
+w=$(echo "$PWD"/Lib/ensurepip/_bundled/pip-*.whl)
+ENSUREPIP_OPTIONS=install PYTHONPATH="$w" LD_LIBRARY_PATH="$PWD" ./python \
+	-m pip install --root "$1" --prefix /usr --no-index -I --no-deps "$w"
+sed -i '1s|.*|#!/usr/bin/python3.13|' "$1"/usr/bin/pip3*
+install -Dm644 pip.conf "$1/etc/pip.conf"
+d="$1/usr/share/doc/python-3.13.7/html"
+mkdir -p "$d"
+tar -xf python-3.13.7-docs-html.tar.bz2 --strip-components=1 \
+	--no-same-owner --no-same-permissions -C "$d"

@@ -1,0 +1,16 @@
+# Finishing touches for a new system. On one already set up it changes
+# nothing but the info index and the library cache.
+ldconfig
+[ -e /etc/shadow ] || pwconv
+[ -e /etc/gshadow ] || grpconv
+for f in btmp lastlog faillog wtmp; do
+	[ -e /var/log/$f ] || : > /var/log/$f
+done
+chgrp utmp /var/log/lastlog
+chmod 664 /var/log/lastlog
+chmod 600 /var/log/btmp
+cd /usr/share/info
+rm -f dir
+for f in *; do
+	install-info $f dir 2>/dev/null || :
+done

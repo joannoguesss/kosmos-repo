@@ -1,0 +1,14 @@
+# Use the system zlib and bzip2, and leave no user or host name inside.
+export BUILD_ZLIB=False
+export BUILD_BZIP2=0
+v=/usr/lib/perl5/5.42
+sh Configure -des -D prefix=/usr -D vendorprefix=/usr \
+	-D privlib=$v/core_perl -D archlib=$v/core_perl \
+	-D sitelib=$v/site_perl -D sitearch=$v/site_perl \
+	-D vendorlib=$v/vendor_perl -D vendorarch=$v/vendor_perl \
+	-D man1dir=/usr/share/man/man1 -D man3dir=/usr/share/man/man3 \
+	-D pager="/usr/bin/less -isR" -D useshrplib -D usethreads \
+	-D cf_by=kosmos -D cf_email=root@localhost \
+	-D perladmin=root@localhost -D myhostname=kosmos -D mydomain=.local
+make
+make DESTDIR="$1" install

@@ -1,0 +1,5 @@
+perl Makefile.PL
+make
+make DESTDIR="$1" install
+# An index shared by every perl module: perl's own copy stays.
+find "$1" -name perllocal.pod -delete

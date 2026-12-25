@@ -1,0 +1,3 @@
+# kpm packs files as root:root; wall writes to the terminals of others.
+chgrp tty /usr/bin/wall
+chmod 2755 /usr/bin/wall

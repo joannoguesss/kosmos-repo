@@ -7,7 +7,8 @@
  *   source    one "url md5" pair per line, or a path relative to the
  *             recipe for files kept in it; archives are unpacked into
  *             the build directory (top directory stripped), any other
- *             file (a patch, say) is copied there
+ *             file (a patch, say) is copied there; a third word "keep"
+ *             copies an archive too, for the build script to unpack
  *   depends   optional, one package name per line
  *   build     sh script run inside the build directory, $1 = DESTDIR
  *   post-install
@@ -348,12 +349,15 @@ static int md5_ok(const char *file, const char *md5)
 static void get_source(const char *name, const char *rdir, char *line,
 		       const char *src)
 {
-	char dir[PATH_MAX], file[PATH_MAX], *url, *md5, *base;
+	char dir[PATH_MAX], file[PATH_MAX], *url, *md5, *opt, *base;
 
 	url = strtok(line, " \t");
 	md5 = strtok(NULL, " \t");
+	opt = strtok(NULL, " \t");
 	if (!url)
 		die("%s: empty source line", name);
+	if (opt && strcmp(opt, "keep") != 0)
+		die("%s: unknown word in source: %s", name, opt);
 	base = strrchr(url, '/');
 	base = base && base[1] ? base + 1 : url;
 
@@ -382,7 +386,7 @@ static void get_source(const char *name, const char *rdir, char *line,
 		}
 	}
 
-	if (is_archive(base)) {
+	if (is_archive(base) && !opt) {
 		char *argv[] = { "tar", "-xf", file, "-C", (char *)src,
 			"--strip-components=1", NULL };
 

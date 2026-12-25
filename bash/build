@@ -1,0 +1,6 @@
+./configure --prefix=/usr --without-bash-malloc \
+	--with-installed-readline --docdir=/usr/share/doc/bash-5.3
+make
+make DESTDIR="$1" install
+ln -s bash "$1/usr/bin/sh"
+rm -f "$1/usr/share/info/dir"

@@ -1,0 +1,6 @@
+# The kernel API headers that glibc and everything else compile against.
+make mrproper
+make headers
+find usr/include -type f ! -name '*.h' -delete
+mkdir -p "$1/usr"
+cp -r usr/include "$1/usr/"

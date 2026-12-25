@@ -1,0 +1,6 @@
+./configure --prefix=/usr
+make
+make html
+make DESTDIR="$1" install
+install -Dm644 doc/sed.html "$1/usr/share/doc/sed-4.9/sed.html"
+rm -f "$1/usr/share/info/dir"

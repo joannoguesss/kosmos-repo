@@ -1,0 +1,7 @@
+./configure --prefix=/usr --disable-static \
+	--docdir=/usr/share/doc/gettext-0.26
+make
+make DESTDIR="$1" install
+chmod 755 "$1/usr/lib/preloadable_libintl.so"
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

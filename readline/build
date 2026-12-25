@@ -1,0 +1,11 @@
+# Do not leave .old copies of the libraries, nor a hardcoded rpath.
+sed -i '/MV.*old/d' Makefile.in
+sed -i '/{OLDSUFF}/c:' support/shlib-install
+sed -i 's/-Wl,-rpath,[^ ]*//' support/shobj-conf
+./configure --prefix=/usr --disable-static --with-curses \
+	--docdir=/usr/share/doc/readline-8.3
+make SHLIB_LIBS="-lncursesw"
+make DESTDIR="$1" install
+install -m644 doc/*.ps doc/*.pdf doc/*.html doc/*.dvi \
+	"$1/usr/share/doc/readline-8.3"
+rm -f "$1/usr/share/info/dir"

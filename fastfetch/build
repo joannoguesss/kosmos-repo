@@ -1,0 +1,14 @@
+# fastfetch needs CMake to build, and nothing else in Kosmos does: it is
+# compiled here, used once and thrown away.
+mkdir cmake
+tar -xf cmake-4.1.0.tar.gz -C cmake --strip-components=1
+jobs=$(nproc)
+cd cmake
+./bootstrap --parallel=$jobs -- -DCMAKE_USE_OPENSSL=OFF -DBUILD_TESTING=OFF
+make
+cd ..
+cmake/bin/cmake -B build -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_SYSCONFDIR=/etc \
+	-DBUILD_FLASHFETCH=OFF -DBUILD_TESTS=OFF
+make -C build
+make -C build DESTDIR="$1" install

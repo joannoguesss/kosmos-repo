@@ -1,0 +1,6 @@
+# perl 5.22 and later want the brace escaped
+sed -i 's:\\\${:\\\$\\{:' intltool-update.in
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+install -Dm644 doc/I18N-HOWTO "$1/usr/share/doc/intltool-0.51.0/I18N-HOWTO"

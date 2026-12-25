@@ -1,0 +1,6 @@
+sed 's/! $output_file eq/$output_file ne/' -i tp/Texinfo/Convert/*.pm
+./configure --prefix=/usr
+make
+make DESTDIR="$1" install
+rm -f "$1/usr/share/info/dir"
+find "$1" -name '*.la' -delete

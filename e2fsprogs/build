@@ -1,0 +1,15 @@
+mkdir build
+cd build
+../configure --prefix=/usr --sysconfdir=/etc --enable-elf-shlibs \
+	--disable-libblkid --disable-libuuid --disable-uuidd --disable-fsck
+make
+make DESTDIR="$1" install
+cd "$1/usr/lib"
+rm -f libcom_err.a libe2p.a libext2fs.a libss.a
+cd -
+gunzip "$1/usr/share/info/libext2fs.info.gz"
+makeinfo -o doc/com_err.info ../lib/et/com_err.texinfo
+install -m644 doc/com_err.info "$1/usr/share/info/"
+# GRUB cannot read file systems with this feature.
+sed 's/metadata_csum_seed,//' -i "$1/etc/mke2fs.conf"
+rm -f "$1/usr/share/info/dir"

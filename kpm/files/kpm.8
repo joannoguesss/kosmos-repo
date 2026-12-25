@@ -58,6 +58,9 @@ pair per line, or a path relative to the recipe for a file kept in it
 .IR files/foo.c ).
 Archives are unpacked into the build directory with their top
 directory stripped; other files, such as patches, are copied there.
+A third word,
+.BR keep ,
+after the md5 copies an archive there without unpacking it.
 .TP
 .B depends
 Optional. One package name per line.

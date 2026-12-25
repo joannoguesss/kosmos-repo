@@ -5,7 +5,7 @@ Recipes for `kpm`, the Kosmos package manager. One directory per package:
 | File | What it holds |
 |---|---|
 | `version` | One line, e.g. `2.23` |
-| `source` | One `url md5` per line, or a path inside the recipe (`files/foo.c`) |
+| `source` | One `url md5` per line, or a path inside the recipe (`files/foo.c`). A third word, `keep`, leaves an archive packed |
 | `depends` | Optional, one package name per line |
 | `build` | `sh -e` script run in the unpacked source; `$1` is DESTDIR |
 | `post-install` | Optional `sh -e` script run in `/` after installing |
@@ -21,6 +21,36 @@ ncp https://github.com/joannoguesss/kosmos-repo/archive/main.tar.gz
 doas tar -xf main.tar.gz -C /var/db/kosmos/repo --strip-components=1
 ```
 
-Packages: alsa-lib, alsa-utils, cpio, dhcpcd, dosfstools, kosmos-release, kpm, libburn, libisoburn,
-glib, libisofs, libnl, lua, libtasn1, lidd, make-ca, mtools, nano, ncp, net, opendoas,
-openssh, p11-kit, pcre2, pipewire, pixman, qemu, squashfs-tools, which, wireplumber, wpa_supplicant.
+## The base system
+
+`base` has no files: its `depends` is the whole Linux From Scratch 12.4
+(SysVinit) base in install order, plus the kernel. Recipes do not list
+base packages in their own `depends`.
+
+To make a whole new Kosmos in a directory, from a running one:
+
+```
+doas sh /var/db/kosmos/repo/mkroot /mnt/new
+```
+
+It needs the build tools that `base` itself brings (gcc, make, meson...).
+About an hour and a half on a ThinkPad L480. GRUB, the disk's `/etc/fstab`,
+`/etc/localtime` and the root password are left to do by hand.
+
+On a running system, `kpm install` of a base package replaces files in use
+(libc, the shell, the kernel). Try it with `mkroot` first.
+
+- The test suites are not run.
+- `linux` and `iwlwifi-firmware` are for the ThinkPad L480.
+- `grub` is the UEFI version, and never writes to the disk's boot loader.
+- `libffi` is built for the CPU it is compiled on.
+
+## Packages
+
+Base: see [base/depends](base/depends).
+
+On top of it: alsa-lib, alsa-utils, cpio, dhcpcd, dosfstools, fastfetch,
+glib, kosmos-release, kpm, libburn, libisoburn, libisofs, libnl, libtasn1,
+lidd, lua, make-ca, mtools, nano, ncp, net, opendoas, openssh, p11-kit,
+pcre2, pipewire, pixman, qemu, squashfs-tools, which, wireplumber,
+wpa_supplicant.

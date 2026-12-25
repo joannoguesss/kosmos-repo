@@ -1,0 +1,10 @@
+mkdir build
+cd build
+../configure --prefix=/usr
+makeinfo --html --no-split -o doc/dejagnu.html ../doc/dejagnu.texi
+makeinfo --plaintext       -o doc/dejagnu.txt  ../doc/dejagnu.texi
+make DESTDIR="$1" install
+install -d "$1/usr/share/doc/dejagnu-1.6.3"
+install -m644 doc/dejagnu.html doc/dejagnu.txt \
+	"$1/usr/share/doc/dejagnu-1.6.3/"
+rm -f "$1/usr/share/info/dir"

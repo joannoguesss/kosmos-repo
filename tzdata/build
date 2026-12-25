@@ -1,0 +1,13 @@
+# The tarball has no top directory, so it is unpacked here.
+# /etc/localtime is left to the installer: it is a personal setting.
+tar -xf tzdata2025b.tar.gz
+z="$1/usr/share/zoneinfo"
+mkdir -p "$z/posix" "$z/right"
+for tz in etcetera southamerica northamerica europe africa antarctica \
+          asia australasia backward; do
+	zic -L /dev/null   -d "$z"       $tz
+	zic -L /dev/null   -d "$z/posix" $tz
+	zic -L leapseconds -d "$z/right" $tz
+done
+cp zone.tab zone1970.tab iso3166.tab "$z"
+zic -d "$z" -p America/New_York

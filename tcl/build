@@ -1,0 +1,26 @@
+src=$PWD
+cd unix
+./configure --prefix=/usr --mandir=/usr/share/man --disable-rpath
+make
+# Installed config files must not point into the build directory.
+sed -e "s|$src/unix|/usr/lib|" -e "s|$src|/usr/include|" -i tclConfig.sh
+sed -e "s|$src/unix/pkgs/tdbc1.1.10|/usr/lib/tdbc1.1.10|" \
+    -e "s|$src/pkgs/tdbc1.1.10/generic|/usr/include|" \
+    -e "s|$src/pkgs/tdbc1.1.10/library|/usr/lib/tcl8.6|" \
+    -e "s|$src/pkgs/tdbc1.1.10|/usr/include|" \
+    -i pkgs/tdbc1.1.10/tdbcConfig.sh
+sed -e "s|$src/unix/pkgs/itcl4.3.2|/usr/lib/itcl4.3.2|" \
+    -e "s|$src/pkgs/itcl4.3.2/generic|/usr/include|" \
+    -e "s|$src/pkgs/itcl4.3.2|/usr/include|" \
+    -i pkgs/itcl4.3.2/itclConfig.sh
+make DESTDIR="$1" install
+make DESTDIR="$1" install-private-headers
+chmod 644 "$1/usr/lib/libtclstub8.6.a"
+chmod u+w "$1/usr/lib/libtcl8.6.so"
+ln -sf tclsh8.6 "$1/usr/bin/tclsh"
+# perl owns Thread.3
+mv "$1/usr/share/man/man3/Thread.3" "$1/usr/share/man/man3/Tcl_Thread.3"
+cd ..
+tar -xf tcl8.6.16-html.tar.gz --strip-components=1
+mkdir -p "$1/usr/share/doc/tcl-8.6.16"
+cp -r html/* "$1/usr/share/doc/tcl-8.6.16/"

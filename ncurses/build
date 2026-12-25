@@ -1,0 +1,15 @@
+# Without the version 5 libraries: only old binaries ask for them.
+./configure --prefix=/usr --mandir=/usr/share/man --with-shared \
+	--without-debug --without-normal --with-cxx-shared \
+	--enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig
+make
+make DESTDIR="$1" install
+# Always the wide-character API; the plain names point to it.
+sed -e 's/^#if.*XOPEN.*$/#if 1/' -i "$1/usr/include/curses.h"
+for l in ncurses form panel menu; do
+	ln -sf lib${l}w.so "$1/usr/lib/lib$l.so"
+	ln -sf ${l}w.pc    "$1/usr/lib/pkgconfig/$l.pc"
+done
+ln -sf libncursesw.so "$1/usr/lib/libcurses.so"
+mkdir -p "$1/usr/share/doc"
+cp -R doc -T "$1/usr/share/doc/ncurses-6.5-20250809"
