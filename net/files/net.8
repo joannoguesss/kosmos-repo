@@ -81,10 +81,11 @@ runs for each card, plus
 .B wpa_supplicant
 and
 .B wpa_cli
-for wifi. WEP and enterprise networks are not supported. WPA3 needs a
+for wifi. WEP and enterprise networks are not supported. For WPA3,
 .B wpa_supplicant
-built with
-.BR CONFIG_SAE .
+must be built with
+.BR CONFIG_SAE ,
+as the Kosmos recipe does.
 .SH SEE ALSO
 .BR dhcp (8),
 .BR wpa_supplicant (8)

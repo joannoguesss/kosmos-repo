@@ -476,9 +476,9 @@ static int link_running(void)
  */
 static void write_resolv(void)
 {
-	char line[128], tmp[] = RESOLV ".XXXXXX";
+	char line[128], seen[MAX_DNS][128], tmp[] = RESOLV ".XXXXXX";
 	char path[300];
-	int kinds[2] = { 100, 600 }, k, fd, n = 0;
+	int kinds[2] = { 100, 600 }, k, fd, j, n = 0;
 	struct if_nameindex *ifs, *i;
 	FILE *f, *in;
 
@@ -496,8 +496,13 @@ static void write_resolv(void)
 			if (!(in = fopen(path, "r")))
 				continue;
 			while (n < MAX_DNS && fgets(line, sizeof(line), in)) {
+				/* Cable and wifi often give the same ones. */
+				for (j = 0; j < n && strcmp(seen[j], line); j++)
+					;
+				if (j < n)
+					continue;
+				strcpy(seen[n++], line);
 				fputs(line, f);
-				n++;
 			}
 			fclose(in);
 		}

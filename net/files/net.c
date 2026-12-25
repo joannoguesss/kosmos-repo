@@ -926,6 +926,10 @@ static int add_network(int fd, const struct ssid *s, const struct ap *a)
 		mgmt = "NONE";
 	if (strcmp(mgmt, "NONE") != 0)
 		get_password(pass, sizeof(pass));
+	/* Newer access points may only take the hash-to-element way. */
+	if (strstr(mgmt, "SAE") &&
+	    (ctl(fd, r, "SET sae_pwe 2") < 0 || strncmp(r, "OK", 2) != 0))
+		fprintf(stderr, "net: cannot set sae_pwe\n");
 
 	if (ctl(fd, r, "ADD_NETWORK") < 0 || r[0] < '0' || r[0] > '9')
 		die("wpa_supplicant cannot add a network");
@@ -978,7 +982,8 @@ static const char *wait_join(int ev, int id)
 				return "wrong password";
 			if (strstr(r, "AUTH_FAILED") ||
 			    strstr(r, "CONN_FAILED"))
-				return "the network refused the connection";
+				return "the network refused the connection: "
+					"wrong password?";
 		}
 		if (event(r, "CTRL-EVENT-NETWORK-NOT-FOUND") && ++missing > 2)
 			return "network not found";
