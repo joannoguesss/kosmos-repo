@@ -1,0 +1,7 @@
+make
+make DESTDIR="$1" PREFIX=/usr install
+install -Dm754 net.init "$1/etc/rc.d/init.d/net"
+for l in rc3.d/S21net rc5.d/S21net rc0.d/K79net rc6.d/K79net; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/net "$1/etc/rc.d/$l"
+done

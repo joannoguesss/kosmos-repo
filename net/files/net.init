@@ -1,0 +1,26 @@
+#!/bin/sh
+# Kosmos: start/stop the network (every card without a fixed address)
+. /lib/lsb/init-functions
+case "$1" in
+  start)
+    log_info_msg "Starting the network..."
+    /usr/bin/net up
+    evaluate_retval
+    ;;
+  stop)
+    log_info_msg "Stopping the network..."
+    /usr/bin/net down
+    evaluate_retval
+    ;;
+  restart)
+    $0 stop
+    $0 start
+    ;;
+  status)
+    /usr/bin/net
+    ;;
+  *)
+    echo "Usage: $0 start|stop|restart|status"
+    exit 1
+    ;;
+esac

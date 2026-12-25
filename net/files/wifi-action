@@ -1,0 +1,6 @@
+#!/bin/sh
+# Called by `wpa_cli -a` as: wifi-action interface event
+# Asks for an address when a wifi network is joined. If dhcp is already
+# running it does nothing: dhcp sees the link come and go by itself.
+[ "$2" = CONNECTED ] && /usr/sbin/dhcp "$1" 2> /dev/null
+exit 0

@@ -1,0 +1,47 @@
+.TH DHCP 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+dhcp \- the Kosmos DHCP client
+.SH SYNOPSIS
+.B dhcp
+.RB [ \-fn ]
+.I interface
+.SH DESCRIPTION
+.B dhcp
+gets an IPv4 address for one interface and keeps it. It waits for the
+link (the cable, or a joined wifi network), asks for an address, checks
+with ARP that no other machine is using it, and sets the address, the
+default route and the DNS servers. It renews the lease on time, also
+after a suspend. When the link goes away it removes everything and
+waits for the next one.
+.PP
+Normally
+.BR net (8)
+starts it. It goes to the background once there is an address, or at
+once if there is no link, or after 15 seconds.
+.TP
+.B \-f
+Stay in the foreground and log to the terminal too.
+.TP
+.B \-n
+Dry run: print the first offer and exit, changing nothing.
+.PP
+Wired interfaces get metric 100 and wifi 600, so with both connected
+the cable is used. Their DNS servers go in the same order.
+.SH FILES
+.TP
+.I /run/net/<if>.pid
+Process number, locked while it runs.
+.TP
+.I /run/net/<metric>-<if>.dns
+DNS servers got on that interface.
+.TP
+.I /etc/resolv.conf
+Rebuilt from the files above. One written by hand is kept as
+.IR /etc/resolv.conf.orig .
+.SH NOTES
+IPv4 only: the kernel configures IPv6 by itself. The address is not
+given back to the server when stopping. Messages go to syslog.
+.SH SEE ALSO
+.BR net (8)
+.SH AUTHOR
+Joan, for Kosmos Linux.

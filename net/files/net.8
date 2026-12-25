@@ -1,0 +1,92 @@
+.TH NET 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+net \- the network of Kosmos Linux
+.SH SYNOPSIS
+.B net
+.br
+.B net up\fR|\fBdown
+.RI [ interface ]
+.br
+.B net wifi scan
+.br
+.B net wifi list
+.br
+.B net wifi connect
+.I name
+.br
+.B net wifi forget
+.I name
+.SH DESCRIPTION
+With no arguments,
+.B net
+shows each network card, what it is connected to and its address. The
+name of the wifi network is only shown to root. Only what is installed
+is shown: without
+.BR wpa_supplicant (8)
+there is no wifi section.
+.TP
+.B up
+Start the network, on all cards or on one. A wired card gets an address
+whenever the cable is plugged in; a wifi card joins the known networks
+in range. Cards with a fixed address in
+.I /etc/sysconfig/ifconfig.<if>
+are left alone unless named.
+.TP
+.B down
+Stop it and turn the card off.
+.TP
+.B wifi scan
+Networks in range, strongest first: signal, band in GHz, name and
+security.
+.B *
+marks the one in use and
+.B +
+the known ones.
+.TP
+.B wifi list
+Known networks.
+.TP
+.B wifi connect
+Join a network and remember it. Asks for the password if the network is
+new; it can also come from standard input. If it fails, the previous
+network comes back and nothing is saved.
+.TP
+.B wifi forget
+Forget a network. To change a password, forget it and connect again.
+.SH EXAMPLES
+.nf
+doas net wifi scan
+doas net wifi connect "My home"
+.fi
+.SH FILES
+.TP
+.I /etc/wpa_supplicant.conf
+Known networks and their passwords, readable only by root. Created if
+missing. To save networks it needs the line
+.BR update_config=1 .
+Saving rewrites the file without its comments.
+.TP
+.I /usr/lib/net/wifi-action
+Run by
+.B wpa_cli \-a
+when a network is joined: starts
+.BR dhcp (8).
+.TP
+.I /etc/rc.d/init.d/net
+Bootscript.
+.SH NOTES
+There is no central daemon: one
+.BR dhcp (8)
+runs for each card, plus
+.B wpa_supplicant
+and
+.B wpa_cli
+for wifi. WEP and enterprise networks are not supported. WPA3 needs a
+.B wpa_supplicant
+built with
+.BR CONFIG_SAE .
+.SH SEE ALSO
+.BR dhcp (8),
+.BR wpa_supplicant (8)
+.SH AUTHOR
+Joan, for Kosmos Linux.
