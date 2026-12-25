@@ -1,0 +1,39 @@
+.TH USB 1 "December 2026" "Kosmos Linux" "User Commands"
+.SH NAME
+usb \- mount and unmount USB drives
+.SH SYNOPSIS
+.B usb
+.br
+.B usb mount
+.RI [ name ]
+.br
+.B usb umount
+.RI [ name ]
+.SH DESCRIPTION
+With no arguments, lists the USB drives: name, size, file system, label
+and where they are mounted.
+.TP
+.B mount
+Mount a drive on
+.IR /media/label ,
+and print where. Files on FAT and exFAT drives belong to you.
+.TP
+.B umount
+Write everything and unmount. Do it before unplugging the drive.
+.PP
+The
+.I name
+is the one in the list
+.RB ( sdb1 )
+or the label. It is only needed when there are several.
+.SH NOTES
+Works for the group
+.BR wheel ,
+without
+.BR doas (1).
+Only for drives on a USB port with FAT, exFAT, ext2/3/4 or ISO 9660.
+Programs on them never get root privileges.
+.SH SEE ALSO
+.BR mount (8)
+.SH AUTHOR
+Joan, for Kosmos Linux.

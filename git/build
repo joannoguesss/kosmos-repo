@@ -1,0 +1,42 @@
+# git needs libcurl for https. Kosmos has no curl, so a small one (only
+# http and https) is built here, goes inside git and is not installed.
+# A security fix in curl means building this again with the new one.
+top=$PWD
+mkdir curl
+tar -xf curl-8.24.0.tar.xz -C curl --strip-components=1
+cd curl
+./configure --prefix="$top/curl-inst" --disable-shared --enable-static \
+	--with-openssl --with-ca-bundle=/etc/pki/tls/certs/ca-bundle.crt \
+	--with-zlib --without-brotli --without-zstd --without-nghttp2 \
+	--without-libidn2 --without-libssh2 --without-libpsl \
+	--without-librtmp --disable-ldap --disable-ldaps --disable-rtsp \
+	--disable-dict --disable-telnet --disable-tftp --disable-pop3 \
+	--disable-imap --disable-smb --disable-smtp --disable-gopher \
+	--disable-mqtt --disable-ftp --disable-file --disable-ipfs \
+	--disable-websockets --disable-manual --disable-docs
+make -C lib
+make -C lib install
+make -C include install
+make install-binSCRIPTS install-pkgconfigDATA
+cd "$top"
+
+cat > config.mak << EOF
+prefix = /usr
+sysconfdir = /etc
+CFLAGS = -O2
+gitconfig = /etc/gitconfig
+CURL_CONFIG = $top/curl-inst/bin/curl-config
+CURL_CFLAGS = -I$top/curl-inst/include
+CURL_LDFLAGS = $("$top/curl-inst/bin/curl-config" --static-libs)
+NO_TCLTK = 1
+NO_RUST = 1
+NO_INSTALL_HARDLINKS = 1
+INSTALL_SYMLINKS = 1
+PYTHON_PATH = /usr/bin/python3
+DEFAULT_EDITOR = vi
+EOF
+make
+make DESTDIR="$1" install
+mkdir -p "$1/usr/share/man"
+tar -xf git-manpages-2.56.1.tar.xz -C "$1/usr/share/man" \
+	--no-same-owner --no-overwrite-dir

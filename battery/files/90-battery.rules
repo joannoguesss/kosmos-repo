@@ -1,0 +1,2 @@
+# The charger was plugged or unplugged.
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="/usr/sbin/battery apply"

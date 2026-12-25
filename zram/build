@@ -1,0 +1,4 @@
+install -Dm754 zram.init "$1/etc/rc.d/init.d/zram"
+# Before S20swap, which adds the swap on disk if there is one.
+mkdir -p "$1/etc/rc.d/rcS.d"
+ln -s ../init.d/zram "$1/etc/rc.d/rcS.d/S19zram"

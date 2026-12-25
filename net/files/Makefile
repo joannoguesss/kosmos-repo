@@ -23,7 +23,7 @@ install: all
 		$(DESTDIR)$(LIBDIR) $(DESTDIR)$(MANDIR)
 	install -m 755 net $(DESTDIR)$(BINDIR)/net
 	install -m 755 dhcp $(DESTDIR)$(SBINDIR)/dhcp
-	install -m 755 wifi-action $(DESTDIR)$(LIBDIR)/wifi-action
+	install -m 755 wifi-action online $(DESTDIR)$(LIBDIR)
 	install -m 644 net.8 dhcp.8 $(DESTDIR)$(MANDIR)
 
 clean:

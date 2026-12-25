@@ -1,0 +1,5 @@
+files/90-battery.rules
+files/battery.8
+files/battery.c
+files/battery.conf
+files/battery.init

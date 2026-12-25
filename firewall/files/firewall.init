@@ -1,0 +1,43 @@
+#!/bin/sh
+# Kosmos: load the firewall, before the network starts
+. /lib/lsb/init-functions
+
+CONF=/etc/nftables.conf
+
+# The whole set in one transaction: the old rules stay until the new
+# ones are in, and stay if there is a mistake in the file.
+rules()
+{
+	echo "table inet filter"
+	echo "delete table inet filter"
+	cat $CONF || echo "missing $CONF"
+	# ssh is open if sshd starts at boot.
+	for l in /etc/rc.d/rc3.d/S??sshd; do
+		[ -e "$l" ] &&
+			echo "add rule inet filter input tcp dport 22 accept"
+	done
+}
+
+case "$1" in
+  start|restart)
+    log_info_msg "Loading the firewall..."
+    rules | /usr/sbin/nft -f -
+    evaluate_retval
+    ;;
+  check)
+    rules | /usr/sbin/nft -c -f - && echo "$CONF is fine"
+    ;;
+  stop)
+    log_info_msg "Removing the firewall: everything is open..."
+    printf 'table inet filter\ndelete table inet filter\n' |
+      /usr/sbin/nft -f -
+    evaluate_retval
+    ;;
+  status)
+    /usr/sbin/nft list table inet filter
+    ;;
+  *)
+    echo "Usage: $0 start|stop|restart|check|status"
+    exit 1
+    ;;
+esac

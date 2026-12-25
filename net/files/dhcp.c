@@ -38,6 +38,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
+#include <sys/wait.h>
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,6 +48,9 @@
 #endif
 #ifndef RESOLV
 #define RESOLV "/etc/resolv.conf"
+#endif
+#ifndef ONLINE
+#define ONLINE "/usr/lib/net/online"
 #endif
 #define MARK "# Written by dhcp(8)"
 
@@ -743,6 +747,25 @@ static void send_renew(void)
 		left > 0 ? limit : t + 1);
 }
 
+/*
+ * Tell the rest of the system that there is network (the clock is set
+ * then). Forks twice: init reaps the script, and we never wait for it.
+ */
+static void run_online(void)
+{
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		if (fork() == 0) {
+			signal(SIGPIPE, SIG_DFL);
+			execl(ONLINE, ONLINE, ifname, (char *)NULL);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
 static void configure(void)
 {
 	int err;
@@ -768,6 +791,8 @@ static void configure(void)
 	configured = 1;
 	wanted = lease.addr;
 	set_dns(&lease);
+	if (!err)
+		run_online();
 	state = BOUND;
 	/* An infinite lease never needs renewing. */
 	timer_at(lease.time == 0xffffffff ? 0 : bound_at + lease.t1);

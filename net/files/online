@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run by dhcp(8), in the background, when an interface ($1) gets its
+# address and each time the lease is renewed.
+[ -x /usr/sbin/ntp ] && /usr/sbin/ntp &&
+	/etc/rc.d/init.d/setclock stop > /dev/null
+exit 0

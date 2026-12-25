@@ -1,0 +1,12 @@
+# Fixes from Intel for the processor of the ThinkPad L480 (i7-8550U,
+# family 06-8e-0a). GRUB hands /boot/ucode.img to the kernel, which
+# loads it before anything else. It must not be compressed.
+d=kernel/x86/microcode
+mkdir -p $d "$1/boot"
+cp 06-8e-0a $d/GenuineIntel.bin
+# The processor wants the data on a multiple of 16 bytes; an empty
+# directory entry in front of the others puts it there.
+mkdir pad
+(echo pad; find kernel | LC_ALL=C sort) |
+	cpio -o -H newc -R 0:0 --reproducible --quiet > "$1/boot/ucode.img"
+install -Dm644 license "$1/usr/share/licenses/intel-microcode/license"

@@ -14,7 +14,7 @@ Existing files under `/etc` are never overwritten: kpm writes the new copy
 as `<file>.new`.
 
 On the system the recipes live in `/var/db/kosmos/repo`. To get them there
-without git (Kosmos has no curl, so git cannot clone over HTTPS):
+without git:
 
 ```
 ncp https://github.com/joannoguesss/kosmos-repo/archive/main.tar.gz
@@ -41,7 +41,10 @@ On a running system, `kpm install` of a base package replaces files in use
 (libc, the shell, the kernel). Try it with `mkroot` first.
 
 - The test suites are not run.
-- `linux` and `iwlwifi-firmware` are for the ThinkPad L480.
+- `linux`, `iwlwifi-firmware` and `intel-microcode` are for the ThinkPad
+  L480.
+- `git` carries its own small libcurl inside, for https. There is no
+  `curl` package.
 - `grub` is the UEFI version, and never writes to the disk's boot loader.
 - `libffi` is built for the CPU it is compiled on.
 
@@ -49,8 +52,9 @@ On a running system, `kpm install` of a base package replaces files in use
 
 Base: see [base/depends](base/depends).
 
-On top of it: alsa-lib, alsa-utils, cpio, dhcpcd, dosfstools, fastfetch,
-glib, kosmos-release, kpm, libburn, libisoburn, libisofs, libnl, libtasn1,
-lidd, lua, make-ca, mtools, nano, ncp, net, opendoas, openssh, p11-kit,
-pcre2, pipewire, pixman, qemu, squashfs-tools, which, wireplumber,
-wpa_supplicant.
+On top of it: alsa-lib, alsa-utils, battery, cpio, dhcpcd, dosfstools,
+fastfetch, firewall, git, glib, intel-microcode, kosmos-release, kpm,
+libburn, libisoburn, libisofs, libmnl, libnftnl, libnl, libtasn1, lidd,
+lua, make-ca, mtools, nano, ncp, net, nftables, ntp, opendoas, openssh,
+p11-kit, pcre2, pipewire, pixman, qemu, squashfs-tools, usb, which,
+wireplumber, wpa_supplicant, zram.

@@ -1,0 +1,7 @@
+install -Dm644 nftables.conf "$1/etc/nftables.conf"
+install -Dm754 firewall.init "$1/etc/rc.d/init.d/firewall"
+# After the log and before the network. It stays up until power off.
+for r in rc3.d rc5.d; do
+	mkdir -p "$1/etc/rc.d/$r"
+	ln -s ../init.d/firewall "$1/etc/rc.d/$r/S19firewall"
+done

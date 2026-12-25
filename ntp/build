@@ -1,0 +1,4 @@
+cc -std=c99 -O2 -Wall -Wextra -pedantic -o ntp ntp.c -lm
+install -Dm755 ntp      "$1/usr/sbin/ntp"
+install -Dm644 ntp.8    "$1/usr/share/man/man8/ntp.8"
+install -Dm644 ntp.conf "$1/etc/ntp.conf"

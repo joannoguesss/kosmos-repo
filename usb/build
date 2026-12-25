@@ -1,0 +1,5 @@
+cc -std=c99 -O2 -D_FORTIFY_SOURCE=2 -Wall -Wextra -pedantic \
+	-o usb usb.c -lblkid
+# Setuid root: see the comment at the top of usb.c.
+install -Dm4755 usb  "$1/usr/bin/usb"
+install -Dm644 usb.1 "$1/usr/share/man/man1/usb.1"

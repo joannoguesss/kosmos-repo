@@ -1,0 +1,9 @@
+# Without a command line of its own, JSON or iptables compatibility.
+./configure --prefix=/usr --sysconfdir=/etc --disable-static \
+	--without-cli --without-json --without-xtables
+make
+make DESTDIR="$1" install
+find "$1" -name '*.la' -delete
+# Our own rules are in the firewall package.
+rm -rf "$1/etc" "$1/usr/share/nftables" "$1/usr/share/doc" \
+	"$1/usr/lib/systemd"

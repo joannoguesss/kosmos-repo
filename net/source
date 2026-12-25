@@ -5,3 +5,4 @@ files/net.init
 files/net.8
 files/dhcp.8
 files/Makefile
+files/online

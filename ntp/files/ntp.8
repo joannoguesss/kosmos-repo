@@ -1,0 +1,34 @@
+.TH NTP 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+ntp \- set the clock from the network
+.SH SYNOPSIS
+.B ntp
+.RB [ \-n ]
+.RI [ server ...]
+.SH DESCRIPTION
+Asks a time server for the time and corrects the clock, once. If the
+clock is off by half a second or more it jumps; if less, it is adjusted
+little by little. The first server that answers is used.
+.PP
+It is not a daemon.
+.BR dhcp (8)
+runs it when the network comes up, and again each time the address is
+renewed. The hardware clock is set too then.
+.TP
+.B \-n
+Only show how far off the clock is. Does not need root.
+.SH FILES
+.TP
+.I /etc/ntp.conf
+Servers, one per line, tried in order.
+.TP
+.I /usr/lib/net/online
+Script that runs it.
+.SH NOTES
+Answers are not signed: whoever controls the network can lie about the
+time, but not to before 2026.
+.SH SEE ALSO
+.BR dhcp (8),
+.BR hwclock (8)
+.SH AUTHOR
+Joan, for Kosmos Linux.

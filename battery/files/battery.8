@@ -1,0 +1,32 @@
+.TH BATTERY 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+battery \- show the battery, limit its charge and save power
+.SH SYNOPSIS
+.B battery
+.br
+.B battery limit
+.I percent
+.br
+.B battery apply
+.SH DESCRIPTION
+With no arguments, shows the charge, what the computer is using, the
+time left, how much of its original capacity the battery keeps, and the
+charge limit.
+.TP
+.B limit
+Stop charging at that percentage, from 40 to 100, and remember it. A
+battery kept at 80 lasts more years than one kept full. 100 removes the
+limit, before a trip for example. Charging starts again 5 points below.
+.TP
+.B apply
+Set the remembered limit, and save power if the charger is unplugged:
+the processor prefers saving to speed, and data is written to the disk
+less often. Run at boot and when the charger is plugged or unplugged.
+.SH FILES
+.I /etc/battery.conf
+.SH NOTES
+The limit needs help from the kernel driver of each brand:
+.B thinkpad_acpi
+on a ThinkPad.
+.SH AUTHOR
+Joan, for Kosmos Linux.

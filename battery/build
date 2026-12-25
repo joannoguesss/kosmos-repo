@@ -1,0 +1,8 @@
+cc -std=c99 -O2 -Wall -Wextra -pedantic -o battery battery.c
+install -Dm755 battery      "$1/usr/sbin/battery"
+install -Dm644 battery.8    "$1/usr/share/man/man8/battery.8"
+install -Dm644 battery.conf "$1/etc/battery.conf"
+install -Dm644 90-battery.rules "$1/usr/lib/udev/rules.d/90-battery.rules"
+install -Dm754 battery.init "$1/etc/rc.d/init.d/battery"
+mkdir -p "$1/etc/rc.d/rcS.d"
+ln -s ../init.d/battery "$1/etc/rc.d/rcS.d/S60battery"

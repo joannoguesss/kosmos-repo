@@ -38,10 +38,16 @@ DNS servers got on that interface.
 .I /etc/resolv.conf
 Rebuilt from the files above. One written by hand is kept as
 .IR /etc/resolv.conf.orig .
+.TP
+.I /usr/lib/net/online
+Run in the background, with the interface as argument, when it gets an
+address and each time the lease is renewed. Sets the clock with
+.BR ntp (8).
 .SH NOTES
 IPv4 only: the kernel configures IPv6 by itself. The address is not
 given back to the server when stopping. Messages go to syslog.
 .SH SEE ALSO
-.BR net (8)
+.BR net (8),
+.BR ntp (8)
 .SH AUTHOR
 Joan, for Kosmos Linux.

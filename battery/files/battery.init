@@ -1,0 +1,17 @@
+#!/bin/sh
+# Kosmos: charge limit and power saving
+. /lib/lsb/init-functions
+case "$1" in
+  start)
+    log_info_msg "Setting the battery charge limit and power saving..."
+    /usr/sbin/battery apply
+    evaluate_retval
+    ;;
+  status)
+    /usr/sbin/battery
+    ;;
+  *)
+    echo "Usage: $0 start|status"
+    exit 1
+    ;;
+esac
