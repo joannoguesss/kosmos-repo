@@ -1,0 +1,21 @@
+#!/bin/sh
+# pipewire-start - start the sound daemons of this user, once.
+#
+# Call it from ~/.bash_profile:
+#
+#   export XDG_RUNTIME_DIR=/run/user/$(id -u)
+#   pipewire-start
+#
+# Every login may call it: the lock lets only the first one through.
+# pipewire starts wireplumber by itself. Messages go to pipewire.log
+# in the runtime directory.
+
+dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+if [ ! -O "$dir" ]; then
+	echo "pipewire-start: $dir is missing or not yours" >&2
+	exit 1
+fi
+export XDG_RUNTIME_DIR="$dir"
+exec 9> "$dir/pipewire-start.lock"
+flock -n 9 || exit 0
+setsid -f /usr/bin/pipewire > "$dir/pipewire.log" 2>&1 < /dev/null

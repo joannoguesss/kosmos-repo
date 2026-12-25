@@ -1,0 +1,30 @@
+# Sound only and without dbus: anything not asked for here stays out.
+meson setup build --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	--buildtype=release --wrap-mode=nofallback --auto-features=disabled \
+	-D session-managers='[]' \
+	-D dbus=disabled -D flatpak=disabled -D legacy-rtkit=false \
+	-D systemd-user-service=disabled -D rlimits-install=false \
+	-D alsa=enabled -D pipewire-alsa=enabled -D udev=enabled \
+	-D udevrulesdir=/usr/lib/udev/rules.d -D readline=enabled \
+	-D pipewire-jack=disabled -D pipewire-v4l2=disabled -D v4l2=disabled \
+	-D examples=disabled -D tests=disabled
+ninja -C build
+DESTDIR="$1" ninja -C build install
+install -Dm755 pipewire-start "$1/usr/bin/pipewire-start"
+
+# Programs that use ALSA go through PipeWire by default.
+mkdir -p "$1/etc/alsa/conf.d"
+for f in 50-pipewire.conf 99-pipewire-default.conf; do
+	ln -s "/usr/share/alsa/alsa.conf.d/$f" "$1/etc/alsa/conf.d/$f"
+done
+
+# /run/user/<uid>, where the daemon keeps its socket
+install -Dm754 rundir.init "$1/etc/rc.d/init.d/rundir"
+for l in rc3.d/S15rundir rc5.d/S15rundir; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/rundir "$1/etc/rc.d/$l"
+done
+
+for c in pipewire.conf client.conf; do
+	install -Dm644 kosmos.conf "$1/usr/share/pipewire/$c.d/10-kosmos.conf"
+done

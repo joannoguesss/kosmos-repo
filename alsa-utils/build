@@ -1,0 +1,13 @@
+./configure --prefix=/usr --sbindir=/usr/sbin --sysconfdir=/etc \
+	--localstatedir=/var --disable-alsaconf --disable-bat --disable-xmlto \
+	--with-curses=ncursesw --with-systemdsystemunitdir=no \
+	--with-udev-rules-dir=/usr/lib/udev/rules.d
+make
+make DESTDIR="$1" install
+mkdir -p "$1/var/lib/alsa"
+# udev restores the volume when the card appears; this saves it on the way out
+install -Dm754 alsa.init "$1/etc/rc.d/init.d/alsa"
+for l in rc0.d/K35alsa rc6.d/K35alsa; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/alsa "$1/etc/rc.d/$l"
+done

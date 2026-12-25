@@ -1,0 +1,5 @@
+./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	--disable-static --disable-python
+make
+make DESTDIR="$1" install
+rm -f "$1"/usr/lib/*.la

@@ -1,0 +1,4 @@
+https://gitlab.freedesktop.org/pipewire/pipewire/-/archive/1.4.7/pipewire-1.4.7.tar.bz2 e151f5f67b2f09d0b37e0b9493111ca0
+files/pipewire-start
+files/rundir.init
+files/kosmos.conf

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Kosmos: make the private runtime directory of each user, /run/user/<uid>
+. /lib/lsb/init-functions
+case "$1" in
+  start)
+    log_info_msg "Creating the user runtime directories..."
+    mkdir -p /run/user
+    awk -F: '$3 >= 1000 && $3 < 60000 { print $3, $4 }' /etc/passwd |
+      while read -r uid gid; do
+        install -d -m 700 -o "$uid" -g "$gid" "/run/user/$uid" || exit 1
+      done
+    evaluate_retval
+    ;;
+  *)
+    echo "Usage: $0 start"
+    exit 1
+    ;;
+esac

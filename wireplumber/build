@@ -1,0 +1,10 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+	--buildtype=release --wrap-mode=nofallback --auto-features=disabled \
+	-D system-lua=true -D systemd-user-service=false \
+	-D tests=false -D dbus-tests=false
+ninja -C build
+DESTDIR="$1" ninja -C build install
+install -Dm644 wireplumber-kosmos.conf \
+	"$1/usr/share/wireplumber/wireplumber.conf.d/10-kosmos.conf"
+install -Dm644 pipewire-kosmos.conf \
+	"$1/usr/share/pipewire/pipewire.conf.d/10-wireplumber.conf"
