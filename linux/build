@@ -1,7 +1,7 @@
-# The Kosmos kernel for the ThinkPad L480.
-# Installing it replaces /boot/vmlinuz-kosmos. Before that, keep the one
-# that works, which GRUB offers as "previous kernel":
-#   cp /boot/vmlinuz-kosmos /boot/vmlinuz-kosmos-old
+# The Kosmos kernel for the ThinkPad L480. Every version has its own
+# file names. /boot/vmlinuz-kosmos, which GRUB boots, is a link to this
+# one; kpm keeps the files of the version before (see keep-old) and
+# post-install points vmlinuz-kosmos-old at it, GRUB's "previous kernel".
 export KBUILD_BUILD_USER=kosmos KBUILD_BUILD_HOST=kosmos
 make mrproper
 cp kosmos.config .config
@@ -12,6 +12,7 @@ make INSTALL_MOD_PATH="$1/usr" modules_install
 # It would point to the build directory.
 rm -f "$1"/usr/lib/modules/*/build
 r=$(make -s kernelrelease)
-install -Dm644 arch/x86/boot/bzImage "$1/boot/vmlinuz-kosmos"
+install -Dm644 arch/x86/boot/bzImage "$1/boot/vmlinuz-$r"
+ln -s "vmlinuz-$r" "$1/boot/vmlinuz-kosmos"
 install -Dm644 System.map "$1/boot/System.map-$r"
 install -Dm644 .config    "$1/boot/config-$r"

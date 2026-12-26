@@ -1,5 +1,5 @@
-# native: built for the CPU it is compiled on.
-./configure --prefix=/usr --disable-static --with-gcc-arch=native
+# For any 64-bit CPU, not the one it is compiled on.
+./configure --prefix=/usr --disable-static --without-gcc-arch
 make
 make DESTDIR="$1" install
 rm -f "$1/usr/share/info/dir"

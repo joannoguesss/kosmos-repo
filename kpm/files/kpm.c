@@ -1,40 +1,54 @@
 /*
  * kpm - the Kosmos package manager.
  *
- * A recipe is a directory in the repo ($KPM_REPO, /var/db/kosmos/repo):
+ * Packages come ready made from a Kosmos release, or are built from a
+ * recipe. A recipe is a directory in $KPM_REPO (/var/db/kosmos/repo):
  *
  *   version   one line, e.g. "2.23"
- *   source    one "url md5" pair per line, or a path relative to the
- *             recipe for files kept in it; archives are unpacked into
- *             the build directory (top directory stripped), any other
- *             file (a patch, say) is copied there; a third word "keep"
- *             copies an archive too, for the build script to unpack
+ *   source    one "url sum" pair per line (md5 or sha256), or a path
+ *             relative to the recipe for files kept in it; archives are
+ *             unpacked into the build directory (top directory
+ *             stripped), any other file (a patch, say) is copied there;
+ *             a third word "keep" copies an archive too, for the build
+ *             script to unpack
  *   depends   optional, one package name per line
  *   build     sh script run inside the build directory, $1 = DESTDIR
  *   post-install
- *             optional sh script run in / after installing to /
+ *             optional sh script run in / after installing to /;
+ *             $KPM_OLD is the version it replaces, if any
+ *   keep-old  optional, empty: an upgrade keeps the files of the
+ *             version before (the kernel)
+ *   no-strip  optional, empty: leave debugging symbols alone
  *
- * Files under /etc that already exist are kept; a differing packaged
- * copy is saved as <file>.new.
+ * A package is a .tar.zst of its files plus .kpm/, which holds version,
+ * depends, size, and post-install and keep-old if the recipe has them.
  *
- * Built packages are plain tarballs in $KPM_CACHE/pkg. The database of
- * installed packages is $KPM_ROOT/var/db/kosmos/installed/<name>/, with
- * the files "version", "files" and "depends".
+ * A release is a directory on a web server with the packages, "index"
+ * (what there is, with the sha256 of each) and "index.sig" (Ed25519, by
+ * the main key). "key" is the main key, signed by the reserve key.
  *
- * Only libc. Downloads are done by ncp, md5 sums by md5sum, packing by
- * tar and building by sh.
+ * Nothing is unpacked over the system. Everything goes first to
+ * var/db/kosmos/txn, on the same disk, with hard links to the files it
+ * will replace and a plan; then each file is put in place with
+ * rename(2). A plan cut short is finished, or undone, by the next run.
+ *
+ * Only libc. Downloads are done by ncp, sums by md5sum and sha256sum,
+ * signatures by openssl, packing by tar and zstd, building by sh. Linked
+ * statically: it must work when the system's libc does not.
  */
 
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -43,15 +57,27 @@
 #define NCP "ncp"
 #endif
 
+#ifndef URL
+#define URL "https://github.com/joannoguesss/kosmos-repo/releases"
+#endif
+#ifndef KEYS
+#define KEYS "/usr/share/kosmos/keys"
+#endif
+
 #define MAX_DEPTH 32
+#define TRIES 5
+#define NEWDB "var/db/kosmos/installed"
 
 struct list {
 	char **v;
 	size_t n;
 };
 
-static const char *repo, *root, *cache;
-static char db[PATH_MAX];
+static const char *repo, *root, *cache, *url_base, *keys;
+static char top[PATH_MAX]; /* $KPM_ROOT/var/db/kosmos */
+static char db[PATH_MAX];  /* top/installed */
+static char txn[PATH_MAX]; /* top/txn */
+static int failed;         /* exit status */
 
 static void die(const char *fmt, ...)
 {
@@ -130,7 +156,8 @@ static void mkdirs(const char *path)
 }
 
 /*
- * Run argv in dir (NULL: here). If out is set, stdout goes to that file.
+ * Run argv in dir (NULL: here). If out is set, stdout goes to that file;
+ * with /dev/null, stderr too.
  * Returns 1 on exit status 0.
  */
 static int run(const char *dir, const char *out, char *const argv[])
@@ -153,6 +180,8 @@ static int run(const char *dir, const char *out, char *const argv[])
 				fprintf(stderr, "kpm: %s: %s\n", out, strerror(errno));
 				_exit(127);
 			}
+			if (strcmp(out, "/dev/null") == 0)
+				dup2(fd, 2);
 			close(fd);
 		}
 		execvp(argv[0], argv);
@@ -173,11 +202,20 @@ static void rmrf(const char *path)
 		die("cannot remove %s", path);
 }
 
+static void add(struct list *l, const char *s)
+{
+	if (l->n % 64 == 0) {
+		l->v = realloc(l->v, (l->n + 64) * sizeof(*l->v));
+		if (!l->v)
+			die("out of memory");
+	}
+	l->v[l->n++] = xstrdup(s);
+}
+
 /* Read a file into a list of lines, without '\n'. Missing file: empty. */
 static struct list read_lines(const char *path)
 {
 	struct list l = { NULL, 0 };
-	size_t cap = 0;
 	char *line = NULL;
 	size_t len = 0;
 	ssize_t r;
@@ -191,13 +229,7 @@ static struct list read_lines(const char *path)
 	while ((r = getline(&line, &len, f)) != -1) {
 		if (r > 0 && line[r - 1] == '\n')
 			line[--r] = '\0';
-		if (l.n == cap) {
-			cap = cap ? cap * 2 : 64;
-			l.v = realloc(l.v, cap * sizeof(*l.v));
-			if (!l.v)
-				die("out of memory");
-		}
-		l.v[l.n++] = xstrdup(line);
+		add(&l, line);
 	}
 	free(line);
 	fclose(f);
@@ -327,32 +359,31 @@ static int is_archive(const char *f)
 	return 0;
 }
 
-static int md5_ok(const char *file, const char *md5)
+/* Does the file have this sum? 32 digits are md5, 64 are sha256. */
+static int sum_ok(const char *file, const char *want)
 {
-	char tmp[PATH_MAX], sum[64] = "";
-	char *argv[] = { "md5sum", (char *)file, NULL };
+	char tmp[PATH_MAX], sum[PATH_MAX] = "";
+	size_t len = strlen(want);
+	char *argv[] = { len == 64 ? "sha256sum" : "md5sum", (char *)file, NULL };
 	int ok;
 
-	pathf(tmp, "%s.md5", file);
+	pathf(tmp, "%s.sum", file);
 	ok = run(NULL, tmp, argv) && read_word(tmp, sum, sizeof(sum));
 	unlink(tmp);
-	if (!ok)
-		return 0;
-	sum[32] = '\0';
-	return strcmp(sum, md5) == 0;
+	return ok && strncmp(sum, want, len) == 0 && sum[len] == ' ';
 }
 
 /*
  * Get one source and put it in src/: a file kept in the recipe, or a
- * download (skipped if already cached with the right md5).
+ * download (skipped if already cached with the right sum).
  */
 static void get_source(const char *name, const char *rdir, char *line,
 		       const char *src)
 {
-	char dir[PATH_MAX], file[PATH_MAX], *url, *md5, *opt, *base;
+	char dir[PATH_MAX], file[PATH_MAX], *url, *sum, *opt, *base;
 
 	url = strtok(line, " \t");
-	md5 = strtok(NULL, " \t");
+	sum = strtok(NULL, " \t");
 	opt = strtok(NULL, " \t");
 	if (!url)
 		die("%s: empty source line", name);
@@ -371,17 +402,17 @@ static void get_source(const char *name, const char *rdir, char *line,
 	} else {
 		char *argv[] = { NCP, "-q", "-o", file, url, NULL };
 
-		if (!md5 || strlen(md5) != 32)
-			die("%s: bad source line (want: url md5)", name);
+		if (!sum || (strlen(sum) != 32 && strlen(sum) != 64))
+			die("%s: bad source line (want: url sum)", name);
 		mkdirs(pathf(dir, "%s/src/%s", cache, name));
 		pathf(file, "%s/%s", dir, base);
-		if (!exists(file) || !md5_ok(file, md5)) {
+		if (!exists(file) || !sum_ok(file, sum)) {
 			msg("%s: downloading %s", name, base);
 			if (!run(NULL, NULL, argv))
 				die("%s: download failed: %s", name, url);
-			if (!md5_ok(file, md5)) {
+			if (!sum_ok(file, sum)) {
 				unlink(file);
-				die("%s: md5 mismatch for %s", name, base);
+				die("%s: wrong sum for %s", name, base);
 			}
 		}
 	}
@@ -400,15 +431,123 @@ static void get_source(const char *name, const char *rdir, char *line,
 	}
 }
 
+/* ---- Sets of strings ------------------------------------------------ */
+
+struct set {
+	const char **v;
+	size_t size, n;
+};
+
+static size_t hash(const char *s)
+{
+	size_t h = 5381;
+
+	while (*s)
+		h = h * 33 + (unsigned char)*s++;
+	return h;
+}
+
+static int in_set(const struct set *t, const char *s)
+{
+	size_t i;
+
+	if (!t->size)
+		return 0;
+	for (i = hash(s) % t->size; t->v[i]; i = (i + 1) % t->size)
+		if (strcmp(t->v[i], s) == 0)
+			return 1;
+	return 0;
+}
+
+/* The string is not copied: it must outlive the set. */
+static void put(struct set *t, const char *s)
+{
+	size_t i;
+
+	if (in_set(t, s))
+		return;
+	if (2 * (t->n + 1) > t->size) {
+		struct set big = { NULL, t->size ? 2 * t->size : 1024, 0 };
+
+		big.v = xmalloc(big.size * sizeof(*big.v));
+		memset(big.v, 0, big.size * sizeof(*big.v));
+		for (i = 0; i < t->size; i++)
+			if (t->v[i])
+				put(&big, t->v[i]);
+		free(t->v);
+		*t = big;
+	}
+	for (i = hash(s) % t->size; t->v[i]; i = (i + 1) % t->size)
+		;
+	t->v[i] = s;
+	t->n++;
+}
+
+static void put_all(struct set *t, const struct list *l)
+{
+	size_t i;
+
+	for (i = 0; i < l->n; i++)
+		put(t, l->v[i]);
+}
+
+/* ---- Building ------------------------------------------------------- */
+
 static void pkg_path(char *buf, const char *name, const char *ver)
 {
-	pathf(buf, "%s/pkg/%s-%s.tar", cache, name, ver);
+	pathf(buf, "%s/pkg/%s-%s.tar.zst", cache, name, ver);
 }
+
+/* Bytes in the regular files under dir. */
+static long long tree_size(const char *dir)
+{
+	char p[PATH_MAX];
+	struct dirent *de;
+	struct stat st;
+	long long sum = 0;
+	DIR *d = opendir(dir);
+
+	if (!d)
+		die("%s: %s", dir, strerror(errno));
+	while ((de = readdir(d))) {
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		pathf(p, "%s/%s", dir, de->d_name);
+		if (lstat(p, &st) < 0)
+			die("%s: %s", p, strerror(errno));
+		if (S_ISDIR(st.st_mode))
+			sum += tree_size(p);
+		else if (S_ISREG(st.st_mode))
+			sum += st.st_size;
+	}
+	closedir(d);
+	return sum;
+}
+
+/*
+ * Remove debugging symbols. Not from kernel or GRUB modules, which need
+ * theirs, nor from /usr/share, where an ELF file is data (firmware). The
+ * mode is put back because writing to a file clears its setuid bit.
+ */
+static const char strip_script[] =
+	"cd \"$1\"; find . \\( -path ./usr/lib/modules -o -path ./usr/lib/grub"
+	" -o -path ./usr/lib/firmware -o -path ./usr/share -o -path ./boot \\)"
+	" -prune -o -type f -exec sh -c '"
+	"for f; do"
+	" case $f in *.a) ;; *)"
+	" [ \"$(head -c 4 \"$f\" | od -An -tx1 | tr -d \" \")\" = 7f454c46 ]"
+	" || continue ;; esac;"
+	" m=$(stat -c %a \"$f\"); strip --strip-debug \"$f\" 2>/dev/null || :;"
+	" chmod $m \"$f\";"
+	"done' sh {} +";
 
 static void build(const char *name)
 {
+	static const char *meta[] = { "version", "depends", "post-install",
+		"keep-old", NULL };
 	char ver[256], rdir[PATH_MAX], work[PATH_MAX], src[PATH_MAX];
 	char dest[PATH_MAX], script[PATH_MAX], pkg[PATH_MAX], p[PATH_MAX];
+	char part[PATH_MAX], num[32];
 	struct list sources;
 	size_t i;
 
@@ -419,7 +558,7 @@ static void build(const char *name)
 		die("%s: recipe has no build script", name);
 
 	msg("%s %s: building", name, ver);
-	pathf(work, "/tmp/kpm-%s", name);
+	pathf(work, "%s/build/%s", cache, name);
 	rmrf(work);
 	mkdirs(pathf(src, "%s/src", work));
 	mkdirs(pathf(dest, "%s/pkg", work));
@@ -439,280 +578,768 @@ static void build(const char *name)
 		if (!run(src, NULL, argv))
 			die("%s: build failed (left in %s)", name, work);
 	}
+	if (!exists(pathf(p, "%s/no-strip", rdir))) {
+		char *argv[] = { "sh", "-ec", (char *)strip_script, "sh", dest, NULL };
+
+		if (!run(NULL, NULL, argv))
+			die("%s: cannot strip", name);
+	}
+
+	snprintf(num, sizeof(num), "%lld\n", tree_size(dest));
+	mkdirs(pathf(p, "%s/.kpm", dest));
+	write_file(pathf(p, "%s/.kpm/size", dest), num);
+	for (i = 0; meta[i]; i++) {
+		char *argv[] = { "cp", script, p, NULL };
+
+		pathf(script, "%s/%s", rdir, meta[i]);
+		pathf(p, "%s/.kpm/%s", dest, meta[i]);
+		if (exists(script) && !run(NULL, NULL, argv))
+			die("%s: cannot copy %s", name, script);
+	}
 
 	mkdirs(pathf(p, "%s/pkg", cache));
 	pkg_path(pkg, name, ver);
+	pathf(part, "%s.part", pkg);
 	{
 		char *argv[] = { "tar", "--owner=0", "--group=0",
-			"--numeric-owner", "-cf", pkg, "-C", dest, ".", NULL };
+			"--numeric-owner", "--sort=name", "-I", "zstd -q -15 -T0",
+			"-cf", part, "-C", dest, ".", NULL };
 
-		if (!run(NULL, NULL, argv))
+		if (!run(NULL, NULL, argv) || rename(part, pkg) < 0)
 			die("%s: cannot pack %s", name, pkg);
 	}
 	rmrf(work);
 	msg("%s %s: built %s", name, ver, pkg);
 }
 
-/* Is entry listed by an installed package other than self? */
-static int owned_by_other(const char *entry, const char *self)
+/* ---- Changing the system -------------------------------------------- */
+
+/*
+ * What top/txn holds:
+ *
+ *   state     "commit": the plan is complete, put things in place
+ *             "post": all in place, run the post-install scripts
+ *             "undo": put back/ in place again
+ *             no such file: nothing has been touched yet
+ *   new/      the unpacked packages, one directory each
+ *   meta/     their .kpm directories
+ *   db/       the new files of the database
+ *   plan      one step per line, fields separated by tabs:
+ *               D mode uid gid path   make a directory
+ *               F source path         rename a file into place
+ *               R path                remove a file
+ *               r path                remove a directory, if empty
+ *   pkgs      "name old-version" of the packages, for post-install
+ *   back/     hard links to all that goes away, and its own plan:
+ *               s path                saved: put it back
+ *               a path                was not there: remove it
+ *               n path                directory was not there
+ *               d mode uid gid path   directory may be gone: make it
+ *
+ * Every step can be repeated, so a plan cut short is just run again.
+ * After an update back/ stays in top/back, for "kpm back".
+ */
+
+struct pkg {
+	char *name;
+	char *ver;
+	char *file;      /* the tarball */
+	const char *sum; /* from the index; NULL if built here */
+	int local;       /* built here because the user said so */
+};
+
+struct pkgs {
+	struct pkg *v;
+	size_t n;
+};
+
+static void add_pkg(struct pkgs *l, const char *name, const char *ver,
+		    const char *file, const char *sum, int local)
 {
-	DIR *d = opendir(db);
-	struct dirent *de;
+	struct pkg *p;
+
+	l->v = realloc(l->v, (l->n + 1) * sizeof(*l->v));
+	if (!l->v)
+		die("out of memory");
+	p = &l->v[l->n++];
+	p->name = xstrdup(name);
+	p->ver = xstrdup(ver);
+	p->file = xstrdup(file);
+	p->sum = sum;
+	p->local = local;
+}
+
+static FILE *plan, *undo;
+static struct set saved; /* paths that already have a line in undo */
+
+/* The files of the database, one set per package. */
+static const char *dbfiles[] = { "version", "depends", "files", "etc", "sum",
+	"origin", "keep-old", "old", NULL };
+
+/* Is it a directory, or a link to one? */
+static int is_dir(const char *path)
+{
+	struct stat st;
+
+	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void sync_all(void)
+{
+	int fd = open(top, O_RDONLY | O_DIRECTORY);
+
+	if (fd < 0 || syncfs(fd) < 0)
+		die("cannot sync the disk: %s", strerror(errno));
+	close(fd);
+	if (is_dir(pathf((char[PATH_MAX]){ 0 }, "%s/boot", root)))
+		sync(); /* it may be another disk */
+}
+
+/* Replace a small file in one go and wait until it is on the disk. */
+static void write_safe(const char *path, const char *text)
+{
+	char tmp[PATH_MAX];
+	int fd;
+	size_t n = strlen(text);
+
+	pathf(tmp, "%s.tmp", path);
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0 || write(fd, text, n) != (ssize_t)n || fsync(fd) < 0 ||
+	    close(fd) < 0 || rename(tmp, path) < 0)
+		die("cannot write %s: %s", path, strerror(errno));
+	sync_all();
+}
+
+static void set_state(const char *s)
+{
 	char p[PATH_MAX];
-	int found = 0;
 
-	if (!d)
+	write_safe(pathf(p, "%s/state", txn), s);
+}
+
+/* Copy a file or link with its owner, mode and times. */
+static int copy_file(const char *from, const char *to)
+{
+	char buf[65536];
+	struct stat st;
+	struct timespec ts[2];
+	ssize_t n = 0;
+	int in, out, ok;
+
+	if (lstat(from, &st) < 0)
 		return 0;
-	while (!found && (de = readdir(d))) {
-		struct list l;
-
-		if (de->d_name[0] == '.' || strcmp(de->d_name, self) == 0)
-			continue;
-		l = read_lines(pathf(p, "%s/%s/files", db, de->d_name));
-		found = in_list(&l, entry);
-		free_list(&l);
+	unlink(to);
+	if (S_ISLNK(st.st_mode)) {
+		n = readlink(from, buf, sizeof(buf) - 1);
+		if (n < 0)
+			return 0;
+		buf[n] = '\0';
+		return symlink(buf, to) == 0;
 	}
-	closedir(d);
-	return found;
+	in = open(from, O_RDONLY);
+	out = open(to, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	ok = in >= 0 && out >= 0;
+	while (ok && (n = read(in, buf, sizeof(buf))) > 0)
+		ok = write(out, buf, (size_t)n) == n;
+	ts[0] = st.st_atim;
+	ts[1] = st.st_mtim;
+	ok = ok && n == 0 && (fchown(out, st.st_uid, st.st_gid) == 0 ||
+			      geteuid() != 0) &&
+	     fchmod(out, st.st_mode & 07777) == 0 &&
+	     futimens(out, ts) == 0 && fsync(out) == 0;
+	if (in >= 0)
+		close(in);
+	if (out >= 0 && close(out) < 0)
+		ok = 0;
+	return ok;
+}
+
+/* rename(2), also between disks. A missing source was moved already. */
+static void move(const char *from, const char *to)
+{
+	char tmp[PATH_MAX];
+
+	if (!exists(from))
+		return;
+	if (rename(from, to) < 0) {
+		pathf(tmp, "%s.kpm-tmp", to);
+		if (errno != EXDEV || !copy_file(from, tmp) || rename(tmp, to) < 0)
+			die("%s: %s (\"kpm resume\" tries again, \"kpm back\" undoes it)",
+			    to, strerror(errno));
+	}
+	/* Two names of the same file: rename does nothing and leaves both. */
+	unlink(from);
+}
+
+/* The directory a path is in must exist under dir. */
+static void mkparent(const char *path)
+{
+	char p[PATH_MAX], *s;
+
+	pathf(p, "%s", path);
+	s = strrchr(p, '/');
+	if (s && s != p) {
+		*s = '\0';
+		mkdirs(p);
+	}
+}
+
+/* Keep what is at path now, so that it can be put back. */
+static void save(const char *path)
+{
+	char from[PATH_MAX], to[PATH_MAX];
+
+	if (in_set(&saved, path))
+		return;
+	put(&saved, xstrdup(path));
+	pathf(from, "%s/%s", root, path);
+	if (!exists(from)) {
+		fprintf(undo, "a\t%s\n", path);
+		return;
+	}
+	mkparent(pathf(to, "%s/back/files/%s", txn, path));
+	if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) < 0 && !copy_file(from, to))
+		die("cannot save %s: %s", from, strerror(errno));
+	fprintf(undo, "s\t%s\n", path);
+}
+
+static void plan_file(const char *src, const char *path)
+{
+	save(path);
+	fprintf(plan, "F\t%s\t%s\n", src, path);
+}
+
+static void plan_dir(const struct stat *st, const char *path)
+{
+	char p[PATH_MAX];
+
+	if (in_set(&saved, path) || is_dir(pathf(p, "%s/%s", root, path)))
+		return;
+	if (exists(p))
+		die("%s is not a directory, and a package wants one there", p);
+	put(&saved, xstrdup(path));
+	fprintf(plan, "D\t%o\t%u\t%u\t%s\n", (unsigned)st->st_mode & 07777,
+		(unsigned)st->st_uid, (unsigned)st->st_gid, path);
+	fprintf(undo, "n\t%s\n", path);
+}
+
+static void plan_remove(const char *path)
+{
+	char p[PATH_MAX];
+
+	if (!exists(pathf(p, "%s/%s", root, path)))
+		return;
+	save(path);
+	fprintf(plan, "R\t%s\n", path);
+}
+
+/* What a file is: its sha256, or where a link points. */
+static void print_of(const char *path, char *buf, size_t size)
+{
+	static char tmp[PATH_MAX];
+	char line[PATH_MAX], *argv[] = { "sha256sum", (char *)path, NULL };
+	struct stat st;
+	size_t len;
+	ssize_t n;
+
+	snprintf(buf, size, "?");
+	if (lstat(path, &st) < 0)
+		return;
+	if (S_ISLNK(st.st_mode)) {
+		n = readlink(path, line, sizeof(line) - 1);
+		line[n < 0 ? 0 : n] = '\0';
+		len = strlen(line);
+		if (len + 4 > size)
+			die("%s: link too long", path);
+		memcpy(buf, "-> ", 3);
+		memcpy(buf + 3, line, len + 1);
+		return;
+	}
+	pathf(tmp, "%s/sum.tmp", txn);
+	if (!S_ISREG(st.st_mode))
+		return;
+	if (!run(NULL, tmp, argv) || !read_word(tmp, line, sizeof(line)))
+		die("cannot read %s", path);
+	snprintf(buf, size, "%.64s", line[0] == '\\' ? line + 1 : line);
+}
+
+/* The print kept in a package's "etc" list, or NULL. */
+static const char *old_print(const struct list *etc, const char *path)
+{
+	size_t i;
+
+	for (i = 0; i < etc->n; i++) {
+		char *t = strchr(etc->v[i], '\t');
+
+		if (t && strcmp(t + 1, path) == 0) {
+			static char buf[PATH_MAX];
+
+			snprintf(buf, sizeof(buf), "%.*s", (int)(t - etc->v[i]),
+				 etc->v[i]);
+			return buf;
+		}
+	}
+	return NULL;
 }
 
 /*
- * Delete the files of a list, last first, so that directories come
- * after their contents. Entries also in keep, or owned by another
- * package, stay. Directories are only removed when empty.
+ * A file under /etc belongs to the user once they change it. Replace it
+ * only if it is as the package before left it; if both the user and the
+ * package changed it, put the new one next to it as <file>.new. One the
+ * user deleted stays deleted.
  */
-static void remove_files(const struct list *files, const struct list *keep,
-			 const char *self)
+static void plan_etc(const char *name, const char *src, const char *path,
+		     int had, const struct list *oldetc, FILE *etc)
 {
-	char p[PATH_MAX];
-	size_t i, len;
+	char p[PATH_MAX], next[PATH_MAX], now[PATH_MAX], q[PATH_MAX];
+	const char *old = old_print(oldetc, path);
+
+	print_of(pathf(p, "%s/%s", txn, src), next, sizeof(next));
+	fprintf(etc, "%s\t%s\n", next, path);
+	if (!exists(pathf(p, "%s/%s", root, path))) {
+		if (!had)
+			plan_file(src, path);
+		return;
+	}
+	print_of(p, now, sizeof(now));
+	if (strcmp(now, next) == 0 || (old && strcmp(old, next) == 0))
+		return;
+	if (old && strcmp(old, now) == 0) {
+		plan_file(src, path);
+		return;
+	}
+	plan_file(src, pathf(q, "%s.new", path));
+	msg("%s: kept /%s, new version in /%s.new", name, path, path);
+}
+
+/* List what is under txn/new/<name>/<rel>, in the way of tar -t. */
+static void walk(const char *name, const char *rel, struct list *l)
+{
+	char p[PATH_MAX], e[PATH_MAX];
+	struct dirent **de;
 	struct stat st;
+	int i, n;
 
-	for (i = files->n; i-- > 0;) {
-		const char *e = files->v[i];
+	n = scandir(pathf(p, "%s/new/%s/%s", txn, name, rel), &de, NULL, alphasort);
+	if (n < 0)
+		die("%s: %s", p, strerror(errno));
+	for (i = 0; i < n; i++) {
+		const char *f = de[i]->d_name;
 
-		if (e[0] == '.' && e[1] == '/')
-			e += 2;
-		len = strlen(e);
-		if (len == 0 || strcmp(e, ".") == 0)
-			continue;
-		if (keep && in_list(keep, files->v[i]))
-			continue;
-		pathf(p, "%s/%s", root, e);
-		if (e[len - 1] == '/') {
-			p[strlen(p) - 1] = '\0';
-			rmdir(p); /* fails if not empty: fine */
+		if (strcmp(f, ".") == 0 || strcmp(f, "..") == 0) {
+			free(de[i]);
 			continue;
 		}
-		if (owned_by_other(files->v[i], self))
-			continue;
-		if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode))
-			rmdir(p);
-		else if (unlink(p) < 0 && errno != ENOENT)
-			fprintf(stderr, "kpm: %s: %s\n", p, strerror(errno));
+		if (strpbrk(f, "\t\n"))
+			die("%s: bad file name: %s", name, f);
+		pathf(e, "%s%s", rel, f);
+		if (lstat(pathf(p, "%s/new/%s/%s", txn, name, e), &st) < 0)
+			die("%s: %s", p, strerror(errno));
+		if (S_ISDIR(st.st_mode)) {
+			pathf(e, "%s%s/", rel, f);
+			add(l, pathf(p, "./%s", e));
+			walk(name, e, l);
+		} else {
+			add(l, pathf(p, "./%s", e));
+		}
+		free(de[i]);
 	}
+	free(de);
 }
 
-/* 1 if both files have the same bytes. */
-static int same_file(const char *a, const char *b)
+static void write_list(const char *path, const struct list *l)
 {
-	FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
-	int ca, cb, same = fa && fb;
-
-	while (same) {
-		ca = getc(fa);
-		cb = getc(fb);
-		if (ca != cb)
-			same = 0;
-		else if (ca == EOF)
-			break;
-	}
-	if (fa)
-		fclose(fa);
-	if (fb)
-		fclose(fb);
-	return same;
-}
-
-/*
- * Unpack pkg into root. Files under /etc that already exist are never
- * overwritten: if the packaged copy differs it is put next to the old
- * one as <file>.new.
- */
-static void extract(const char *name, const char *pkg, const char *idir,
-		    const char *list)
-{
-	char keep[PATH_MAX], stage[PATH_MAX], p[PATH_MAX], q[PATH_MAX];
-	const char *dir = *root ? root : "/";
-	struct list files = read_lines(list), kept = { NULL, 0 };
-	struct stat st;
+	FILE *f = fopen(path, "w");
 	size_t i;
-	FILE *f;
 
-	pathf(keep, "%s/keep.tmp", idir);
-	f = fopen(keep, "w");
-	if (!f)
-		die("cannot write %s", keep);
-	for (i = 0; i < files.n; i++) {
-		const char *e = files.v[i];
+	for (i = 0; f && i < l->n; i++)
+		fprintf(f, "%s\n", l->v[i]);
+	if (!f || fclose(f) != 0)
+		die("cannot write %s", path);
+}
+
+/* Unpack a package into txn/new and txn/meta. */
+static void stage(const struct pkg *k)
+{
+	char dir[PATH_MAX], p[PATH_MAX], q[PATH_MAX], name[256];
+	char *argv[] = { "tar", "-I", "zstd -q", "-xpf", k->file, "-C", dir, NULL };
+
+	mkdirs(pathf(dir, "%s/new/%s", txn, k->name));
+	if (!run(NULL, NULL, argv))
+		die("%s: cannot unpack %s", k->name, k->file);
+	pathf(p, "%s/.kpm", dir);
+	pathf(q, "%s/meta/%s", txn, k->name);
+	if (rename(p, q) < 0)
+		die("%s: not a kpm package: %s", k->name, k->file);
+	if (!read_word(pathf(p, "%s/version", q), name, sizeof(name)) ||
+	    strcmp(name, k->ver) != 0)
+		die("%s: %s is not version %s", k->name, k->file, k->ver);
+}
+
+/* Plan the new files of one package. files: what it has now. */
+static void plan_pkg(const struct pkg *k, struct list *files)
+{
+	char src[PATH_MAX], p[PATH_MAX], q[PATH_MAX];
+	struct list oldetc = read_lines(pathf(p, "%s/%s/etc", db, k->name));
+	struct list had = read_lines(pathf(p, "%s/%s/files", db, k->name));
+	struct set hadset = { NULL, 0, 0 };
+	struct stat st;
+	FILE *etc;
+	size_t i;
+
+	put_all(&hadset, &had);
+	mkdirs(pathf(p, "%s/db/%s", txn, k->name));
+	etc = fopen(pathf(p, "%s/db/%s/etc", txn, k->name), "w");
+	if (!etc)
+		die("cannot write %s", p);
+	for (i = 0; i < files->n; i++) {
+		const char *e = files->v[i] + 2;
 		size_t n = strlen(e);
 
-		if (strncmp(e, "./etc/", 6) != 0 || e[n - 1] == '/')
+		pathf(src, "new/%s/%s", k->name, e);
+		if (e[n - 1] == '/') {
+			if (lstat(pathf(p, "%s/%s", txn, src), &st) < 0)
+				die("%s: %s", p, strerror(errno));
+			pathf(q, "%.*s", (int)n - 1, e);
+			plan_dir(&st, q);
 			continue;
-		pathf(p, "%s/%s", root, e + 2);
-		if (lstat(p, &st) == 0 && S_ISREG(st.st_mode)) {
-			fprintf(f, "%s\n", e);
-			kept.n++;
 		}
+		if (lstat(pathf(p, "%s/%s", root, e), &st) == 0 &&
+		    S_ISDIR(st.st_mode))
+			die("%s: %s is a directory here and a file in the package",
+			    k->name, p);
+		if (strncmp(e, "etc/", 4) == 0)
+			plan_etc(k->name, src, e, in_set(&hadset, files->v[i]),
+				 &oldetc, etc);
+		else
+			plan_file(src, e);
 	}
-	if (fclose(f) != 0)
-		die("cannot write %s", keep);
+	if (fclose(etc) != 0)
+		die("cannot write the list of /etc files");
+	free(hadset.v);
+	free_list(&had);
+	free_list(&oldetc);
+}
 
-	{
-		char *argv[] = { "tar", "-xpf", (char *)pkg, "-C", (char *)dir,
-			"--no-overwrite-dir", "--keep-directory-symlink",
-			"--no-wildcards", "-X", keep, NULL };
+/* Plan the end of the files in l that neither set has. */
+static void plan_gone(const struct list *l, const struct list *etc,
+		      const struct set *a, const struct set *b)
+{
+	char p[PATH_MAX], q[PATH_MAX], now[PATH_MAX];
+	struct stat st;
+	size_t i, n;
 
-		if (!run(NULL, NULL, argv))
-			die("%s: cannot extract %s", name, pkg);
-	}
+	for (i = l->n; i-- > 0;) {
+		const char *e = l->v[i];
 
-	if (kept.n) {
-		pathf(stage, "/tmp/kpm-stage-%s", name);
-		rmrf(stage);
-		mkdirs(stage);
-		{
-			char *argv[] = { "tar", "-xpf", (char *)pkg, "-C", stage,
-				"--no-wildcards", "-T", keep, NULL };
-
-			if (!run(NULL, NULL, argv))
-				die("%s: cannot extract %s", name, pkg);
+		if (in_set(a, e) || in_set(b, e))
+			continue;
+		e += strncmp(e, "./", 2) == 0 ? 2 : 0;
+		n = strlen(e);
+		if (n == 0 || strcmp(e, ".") == 0)
+			continue;
+		pathf(q, "%.*s", (int)(e[n - 1] == '/' ? n - 1 : n), e);
+		if (lstat(pathf(p, "%s/%s", root, q), &st) < 0)
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			fprintf(plan, "r\t%s\n", q);
+			fprintf(undo, "d\t%o\t%u\t%u\t%s\n",
+				(unsigned)st.st_mode & 07777, (unsigned)st.st_uid,
+				(unsigned)st.st_gid, q);
+			continue;
 		}
-		kept = read_lines(keep);
-		for (i = 0; i < kept.n; i++) {
-			const char *e = kept.v[i] + 2;
-
-			pathf(p, "%s/%s", stage, e);
-			pathf(q, "%s/%s", root, e);
-			if (same_file(p, q))
+		if (e[n - 1] == '/')
+			continue; /* now a link to a directory: not ours */
+		if (strncmp(q, "etc/", 4) == 0 && old_print(etc, q)) {
+			print_of(p, now, sizeof(now));
+			if (strcmp(now, old_print(etc, q)) != 0) {
+				msg("kept /%s: you changed it", q);
 				continue;
-			pathf(q, "%s/%s.new", root, e);
-			{
-				char *argv[] = { "cp", "-p", p, q, NULL };
-
-				if (!run(NULL, NULL, argv))
-					die("%s: cannot write %s", name, q);
 			}
-			msg("%s: kept /%s, new version in /%s.new", name, e, e);
 		}
-		free_list(&kept);
-		rmrf(stage);
+		plan_remove(q);
 	}
-	free_list(&files);
-	unlink(keep);
 }
 
-static void install(const char *name, int depth, int force)
+/* Plan the database entry of a package; k is NULL if it goes away. */
+static void plan_db(const char *name, const struct pkg *k)
 {
-	char ver[256], old[256], rdir[PATH_MAX], idir[PATH_MAX];
-	char pkg[PATH_MAX], p[PATH_MAX], tmp[PATH_MAX];
-	struct list deps, oldfiles, newfiles;
-	size_t i;
-	int upgrade;
+	char p[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
+	struct stat st;
+	int i;
 
-	if (depth > MAX_DEPTH)
-		die("%s: dependency loop", name);
-	recipe_version(name, ver, sizeof(ver));
-	upgrade = installed_version(name, old, sizeof(old));
-	if (upgrade && !force && strcmp(old, ver) == 0)
+	pathf(dst, NEWDB "/%s", name);
+	if (k) {
+		pathf(p, "%s/db/%s", txn, name);
+		if (stat(p, &st) < 0)
+			die("%s: %s", p, strerror(errno));
+		plan_dir(&st, dst);
+	}
+	for (i = 0; dbfiles[i]; i++) {
+		pathf(src, "db/%s/%s", name, dbfiles[i]);
+		pathf(dst, NEWDB "/%s/%s", name, dbfiles[i]);
+		if (k && exists(pathf(p, "%s/%s", txn, src)))
+			plan_file(src, dst);
+		else
+			plan_remove(dst);
+	}
+	if (!k) {
+		pathf(dst, NEWDB "/%s", name);
+		if (stat(pathf(p, "%s/%s", root, dst), &st) == 0) {
+			fprintf(plan, "r\t%s\n", dst);
+			fprintf(undo, "d\t%o\t%u\t%u\t%s\n",
+				(unsigned)st.st_mode & 07777, (unsigned)st.st_uid,
+				(unsigned)st.st_gid, dst);
+		}
+	}
+}
+
+/* Split a plan line at its tabs; returns the number of fields. */
+static int fields(char *line, char *f[5])
+{
+	int n = 0;
+
+	while (n < 5) {
+		f[n++] = line;
+		line = strchr(line, '\t');
+		if (!line)
+			break;
+		*line++ = '\0';
+	}
+	return n;
+}
+
+static void make_dir(char *const f[5], const char *path)
+{
+	mode_t mode = (mode_t)strtoul(f[1], NULL, 8);
+
+	if (mkdir(path, 0700) < 0) {
+		if (errno == EEXIST)
+			return; /* someone's already: leave its mode alone */
+		die("mkdir %s: %s", path, strerror(errno));
+	}
+	if ((chown(path, (uid_t)strtoul(f[2], NULL, 10),
+		   (gid_t)strtoul(f[3], NULL, 10)) < 0 && geteuid() == 0) ||
+	    chmod(path, mode) < 0)
+		die("%s: %s", path, strerror(errno));
+}
+
+#ifdef KPM_TEST
+/* For the tests: die as in a power cut after $KPM_CRASH steps. */
+static void step(void)
+{
+	static long left = -1;
+	const char *s = getenv("KPM_CRASH");
+
+	if (!s)
 		return;
+	if (left < 0)
+		left = atol(s);
+	if (left-- == 0)
+		_exit(99);
+}
+#else
+#define step()
+#endif
 
-	pathf(rdir, "%s/%s", repo, name);
-	deps = depends_of(rdir);
-	for (i = 0; i < deps.n; i++)
-		install(deps.v[i], depth + 1, 0);
-	free_list(&deps);
-
-	pkg_path(pkg, name, ver);
-	if (!exists(pkg))
-		build(name);
-
-	msg("%s %s: installing", name, ver);
-	pathf(idir, "%s/%s", db, name);
-	mkdirs(idir);
-	pathf(tmp, "%s/files.new", idir);
-	{
-		char *argv[] = { "tar", "-tf", pkg, NULL };
-
-		if (!run(NULL, tmp, argv))
-			die("%s: cannot read %s", name, pkg);
-	}
-	extract(name, pkg, idir, tmp);
-
-	/* On upgrade, drop the files the new version no longer has. */
-	oldfiles = read_lines(pathf(p, "%s/files", idir));
-	newfiles = read_lines(tmp);
-	remove_files(&oldfiles, &newfiles, name);
-	free_list(&oldfiles);
-	free_list(&newfiles);
-
-	if (rename(tmp, pathf(p, "%s/files", idir)) < 0)
-		die("%s: %s", p, strerror(errno));
-	snprintf(tmp, sizeof(tmp), "%s\n", ver);
-	write_file(pathf(p, "%s/version", idir), tmp);
-	unlink(pathf(p, "%s/depends", idir));
-	pathf(tmp, "%s/depends", rdir);
-	if (exists(tmp)) {
-		char *argv[] = { "cp", tmp, p, NULL };
-
-		run(NULL, NULL, argv);
-	}
-	pathf(p, "%s/post-install", rdir);
-	if (exists(p)) {
-		char *argv[] = { "sh", "-e", p, NULL };
-
-		if (*root)
-			msg("%s: not running post-install (KPM_ROOT is set)", name);
-		else if (!run("/", NULL, argv))
-			die("%s: post-install failed", name);
-	}
-	msg("%s %s: installed", name, ver);
+static void drop(const char *path)
+{
+	if (unlink(path) < 0 && errno != ENOENT && errno != ENOTDIR)
+		die("%s: %s", path, strerror(errno));
 }
 
-static void remove_pkg(const char *name)
+/* From here to the end no other program may run: libc is changing. */
+static void apply(void)
 {
-	char ver[256], idir[PATH_MAX], p[PATH_MAX];
-	struct list files;
-	DIR *d;
-	struct dirent *de;
+	char p[PATH_MAX], q[PATH_MAX], *f[5];
+	struct list l = read_lines(pathf(p, "%s/plan", txn));
+	size_t i;
 
-	check_name(name);
-	if (!installed_version(name, ver, sizeof(ver)))
-		die("%s: not installed", name);
-
-	d = opendir(db);
-	while (d && (de = readdir(d))) {
-		struct list deps;
-		int needed;
-
-		if (de->d_name[0] == '.' || strcmp(de->d_name, name) == 0)
-			continue;
-		deps = depends_of(pathf(p, "%s/%s", db, de->d_name));
-		needed = in_list(&deps, name);
-		free_list(&deps);
-		if (needed)
-			die("%s: needed by %s", name, de->d_name);
+	for (i = 0; i < l.n; i++) {
+		step();
+		switch (*l.v[i]) {
+		case 'D':
+			if (fields(l.v[i], f) == 5)
+				make_dir(f, pathf(p, "%s/%s", root, f[4]));
+			break;
+		case 'F':
+			if (fields(l.v[i], f) == 3)
+				move(pathf(p, "%s/%s", txn, f[1]),
+				     pathf(q, "%s/%s", root, f[2]));
+			break;
+		case 'R':
+			drop(pathf(p, "%s/%s", root, l.v[i] + 2));
+			break;
+		case 'r':
+			rmdir(pathf(p, "%s/%s", root, l.v[i] + 2));
+			break;
+		}
 	}
-	if (d)
-		closedir(d);
+	free_list(&l);
+	set_state("post\n");
+}
 
-	msg("%s %s: removing", name, ver);
-	pathf(idir, "%s/%s", db, name);
-	files = read_lines(pathf(p, "%s/files", idir));
-	remove_files(&files, NULL, name);
-	free_list(&files);
-	rmrf(idir);
-	msg("%s: removed", name);
+static void ldconfig(void)
+{
+	char p[PATH_MAX];
+	char *here[] = { "/usr/sbin/ldconfig", NULL };
+	char *there[] = { "/usr/sbin/ldconfig", "-r", (char *)root, NULL };
+
+	/* The one of the running system: it is static and knows -r. */
+	if (geteuid() == 0 && exists(here[0]) &&
+	    exists(pathf(p, "%s/etc/ld.so.conf", root)))
+		run("/", NULL, *root ? there : here);
+}
+
+/* Run the post-install scripts, then clean up. */
+static void post(void)
+{
+	char p[PATH_MAX], q[PATH_MAX];
+	struct list l = read_lines(pathf(p, "%s/pkgs", txn));
+	size_t i;
+
+	ldconfig();
+	for (i = 0; i < l.n; i++) {
+		char *argv[] = { "sh", "-e", p, NULL };
+		char *old = strchr(l.v[i], ' ');
+
+		if (!old)
+			continue;
+		*old++ = '\0';
+		if (!exists(pathf(p, "%s/meta/%s/post-install", txn, l.v[i])))
+			continue;
+		if (*root) {
+			msg("%s: not running post-install (KPM_ROOT is set)", l.v[i]);
+			continue;
+		}
+		setenv("KPM_OLD", old, 1);
+		if (!run("/", NULL, argv)) {
+			fprintf(stderr, "kpm: %s: post-install failed\n", l.v[i]);
+			failed = 1;
+		}
+	}
+	free_list(&l);
+
+	pathf(p, "%s/back", txn);
+	pathf(q, "%s/back", top);
+	if (exists(p) && exists(pathf(q, "%s/save", txn))) {
+		pathf(q, "%s/back", top);
+		rmrf(q);
+		if (rename(p, q) < 0)
+			die("%s: %s", q, strerror(errno));
+	}
+	sync_all();
+	rmrf(txn);
+}
+
+/* Put back what the last change replaced. */
+static void unapply(void)
+{
+	char p[PATH_MAX], q[PATH_MAX], *f[5];
+	struct list l;
+	size_t i;
+
+	pathf(p, "%s/back", txn);
+	pathf(q, "%s/back", top);
+	if (!exists(p) && rename(q, p) < 0)
+		die("%s: %s", q, strerror(errno));
+
+	l = read_lines(pathf(p, "%s/back/plan", txn));
+	/* Directories first; they were listed from the inside out. */
+	for (i = l.n; i-- > 0;)
+		if (*l.v[i] == 'd') {
+			char *copy = xstrdup(l.v[i]);
+
+			step();
+			if (fields(copy, f) == 5)
+				make_dir(f, pathf(p, "%s/%s", root, f[4]));
+			free(copy);
+		}
+	for (i = 0; i < l.n; i++)
+		if (*l.v[i] == 's') {
+			step();
+			move(pathf(p, "%s/back/files/%s", txn, l.v[i] + 2),
+			     pathf(q, "%s/%s", root, l.v[i] + 2));
+		}
+	for (i = l.n; i-- > 0;) {
+		step();
+		if (*l.v[i] == 'a')
+			drop(pathf(p, "%s/%s", root, l.v[i] + 2));
+		else if (*l.v[i] == 'n')
+			rmdir(pathf(p, "%s/%s", root, l.v[i] + 2));
+	}
+	free_list(&l);
+	sync_all();
+	ldconfig();
+	rmrf(txn);
+	msg("back to how it was before the last change");
+}
+
+/* 'c'ommit, 'p'ost, 'u'ndo, 0: prepared at most, -1: no change open. */
+static int state(void)
+{
+	char p[PATH_MAX], s[32];
+
+	if (!exists(txn))
+		return -1;
+	return read_word(pathf(p, "%s/state", txn), s, sizeof(s)) ? s[0] : 0;
+}
+
+/* Ctrl-C, a closed terminal or a lost ssh must not stop it halfway. */
+static void ignore_signals(void)
+{
+	signal(SIGINT, SIG_IGN);
+	signal(SIGTERM, SIG_IGN);
+	signal(SIGHUP, SIG_IGN);
+	signal(SIGPIPE, SIG_IGN);
+}
+
+/* The programs of the next build would inherit that. */
+static void heed_signals(void)
+{
+	signal(SIGINT, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+}
+
+/* Finish what an earlier run left half done. */
+static void resume(void)
+{
+	int s = state();
+
+	if (s == 0)
+		rmrf(txn);
+	if (s <= 0)
+		return;
+	ignore_signals();
+	msg("finishing the change that was cut short");
+	if (s == 'u') {
+		unapply();
+		heed_signals();
+		return;
+	}
+	if (s == 'c')
+		apply();
+	post();
+	heed_signals();
+}
+
+static void go_back(void)
+{
+	char p[PATH_MAX];
+	int s = state();
+
+	if (s == 0)
+		rmrf(txn);
+	if (s <= 0) {
+		if (!exists(pathf(p, "%s/back", top)))
+			die("nothing to go back to");
+		mkdirs(txn);
+	}
+	ignore_signals();
+	set_state("undo\n");
+	unapply();
 }
 
 /* Call fn for every installed package, in name order. */
@@ -730,15 +1357,621 @@ static void each_installed(void (*fn)(const char *))
 		free(names);
 }
 
+static int in_pkgs(const struct pkgs *l, const char *name)
+{
+	size_t i;
+
+	for (i = 0; l && i < l->n; i++)
+		if (strcmp(l->v[i].name, name) == 0)
+			return 1;
+	return 0;
+}
+
+/*
+ * Install the packages in and remove those in out, all or nothing.
+ * release: the Kosmos version this makes the system, or NULL. keep: this
+ * is what "kpm back" will undo from now on.
+ */
+static void change(const struct pkgs *in, const struct list *out,
+		   const char *release, int keep)
+{
+	char p[PATH_MAX], q[PATH_MAX], old[256];
+	struct list *new, *now, names = { NULL, 0 };
+	struct set fresh = { NULL, 0, 0 }, others = { NULL, 0, 0 };
+	struct dirent *de;
+	FILE *f;
+	DIR *d;
+	size_t i, j, n = in ? in->n : 0;
+
+	mkdirs(txn);
+	if (chmod(txn, 0700) < 0)
+		die("%s: %s", txn, strerror(errno));
+	mkdirs(pathf(p, "%s/new", txn));
+	mkdirs(pathf(p, "%s/meta", txn));
+	mkdirs(pathf(p, "%s/db", txn));
+	mkdirs(pathf(p, "%s/back/files", txn));
+	plan = fopen(pathf(p, "%s/plan", txn), "w");
+	undo = fopen(pathf(q, "%s/back/plan", txn), "w");
+	f = fopen(pathf(p, "%s/pkgs", txn), "w");
+	if (!plan || !undo || !f)
+		die("cannot write in %s", txn);
+	memset(&saved, 0, sizeof(saved));
+
+	new = xmalloc((n + 1) * sizeof(*new));
+	now = xmalloc((n + 1) * sizeof(*now));
+	for (i = 0; i < n; i++) {
+		const struct pkg *k = &in->v[i];
+
+		if (!installed_version(k->name, old, sizeof(old)))
+			old[0] = '\0';
+		msg("%s %s: unpacking", k->name, k->ver);
+		fprintf(f, "%s %s\n", k->name, old);
+		stage(k);
+		new[i].v = NULL;
+		new[i].n = 0;
+		walk(k->name, "", &new[i]);
+		put_all(&fresh, &new[i]);
+		now[i] = read_lines(pathf(p, "%s/%s/files", db, k->name));
+	}
+	if (fclose(f) != 0)
+		die("cannot write in %s", txn);
+
+	/* What everybody else has. */
+	d = opendir(db);
+	while (d && (de = readdir(d))) {
+		struct list l;
+
+		if (de->d_name[0] == '.' || in_pkgs(in, de->d_name) ||
+		    (out && in_list(out, de->d_name)))
+			continue;
+		l = read_lines(pathf(p, "%s/%s/files", db, de->d_name));
+		put_all(&others, &l);
+		l = read_lines(pathf(p, "%s/%s/old", db, de->d_name));
+		put_all(&others, &l);
+	}
+	if (d)
+		closedir(d);
+
+	for (i = 0; i < n; i++)
+		plan_pkg(&in->v[i], &new[i]);
+	for (i = 0; i < n; i++) {
+		const struct pkg *k = &in->v[i];
+		struct list etc = read_lines(pathf(p, "%s/%s/etc", db, k->name));
+		struct list before = read_lines(pathf(p, "%s/%s/old", db, k->name));
+		int same = installed_version(k->name, old, sizeof(old)) &&
+			   strcmp(old, k->ver) == 0;
+
+		if (exists(pathf(p, "%s/meta/%s/keep-old", txn, k->name))) {
+			struct list stay = { NULL, 0 }, end = { NULL, 0 };
+
+			/* Files of the version before stay, not older ones. */
+			for (j = 0; j < now[i].n && !same; j++)
+				if (!in_set(&fresh, now[i].v[j]) &&
+				    !in_set(&others, now[i].v[j]))
+					add(&stay, now[i].v[j]);
+			for (j = 0; j < before.n && !same; j++)
+				if (!in_list(&now[i], before.v[j]))
+					add(&end, before.v[j]);
+			if (same)
+				stay = before;
+			plan_gone(&end, &etc, &fresh, &others);
+			write_list(pathf(p, "%s/db/%s/old", txn, k->name), &stay);
+			write_file(pathf(p, "%s/db/%s/keep-old", txn, k->name), "");
+		} else {
+			plan_gone(&now[i], &etc, &fresh, &others);
+			plan_gone(&before, &etc, &fresh, &others);
+		}
+
+		write_list(pathf(p, "%s/db/%s/files", txn, k->name), &new[i]);
+		snprintf(old, sizeof(old), "%s\n", k->ver);
+		write_file(pathf(p, "%s/db/%s/version", txn, k->name), old);
+		names = depends_of(pathf(p, "%s/meta/%s", txn, k->name));
+		if (names.n)
+			write_list(pathf(p, "%s/db/%s/depends", txn, k->name), &names);
+		if (k->sum) {
+			snprintf(old, sizeof(old), "%s\n", k->sum);
+			write_file(pathf(p, "%s/db/%s/sum", txn, k->name), old);
+		}
+		if (k->local)
+			write_file(pathf(p, "%s/db/%s/origin", txn, k->name), "local\n");
+		plan_db(k->name, k);
+	}
+	for (i = 0; out && i < out->n; i++) {
+		struct list etc = read_lines(pathf(p, "%s/%s/etc", db, out->v[i]));
+		struct list l = read_lines(pathf(p, "%s/%s/files", db, out->v[i]));
+
+		plan_gone(&l, &etc, &fresh, &others);
+		l = read_lines(pathf(p, "%s/%s/old", db, out->v[i]));
+		plan_gone(&l, &etc, &fresh, &others);
+		plan_db(out->v[i], NULL);
+	}
+	if (release) {
+		snprintf(old, sizeof(old), "%s\n", release);
+		write_file(pathf(p, "%s/db/release", txn), old);
+		plan_file("db/release", "var/db/kosmos/release");
+	}
+	if (keep)
+		write_file(pathf(p, "%s/save", txn), "");
+	if (fclose(plan) != 0 || fclose(undo) != 0)
+		die("cannot write in %s", txn);
+
+	sync_all();
+	ignore_signals();
+	set_state("commit\n");
+	apply();
+	post();
+	heed_signals();
+	for (i = 0; i < n; i++)
+		msg("%s %s: installed", in->v[i].name, in->v[i].ver);
+	for (i = 0; out && i < out->n; i++)
+		msg("%s: removed", out->v[i]);
+}
+
+/* ---- Releases ------------------------------------------------------- */
+
+/*
+ * The index:
+ *
+ *   kosmos <version> <serial> <date>
+ *   <name> <version> <release> <sha256> <size> <unpacked> <dep,dep|->
+ *
+ * serial goes up with every release: an older index is refused, so that
+ * nobody can offer old packages with known holes. release says where the
+ * file is: a small release points to the one before for the rest.
+ */
+struct entry {
+	char *name, *ver, *rel, *sum, *deps;
+	long long size, full;
+};
+
+static struct entry *idx;
+static size_t nidx;
+static char idx_ver[64];
+static long idx_serial;
+
+/* Fit for a file name and a URL. */
+static void check_word(const char *s)
+{
+	if (!*s || *s == '.' || *s == '-' ||
+	    s[strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			"0123456789._+-")])
+		die("bad word in the index: %s", s);
+}
+
+/* Read a verified index. Returns 0 if there is none. */
+static int read_index(const char *path)
+{
+	struct list l = read_lines(path);
+	size_t i;
+
+	nidx = 0;
+	if (!l.n)
+		return 0;
+	if (sscanf(l.v[0], "kosmos %63s %ld", idx_ver, &idx_serial) != 2)
+		die("%s: not an index", path);
+	check_word(idx_ver);
+	idx = xmalloc(l.n * sizeof(*idx));
+	for (i = 1; i < l.n; i++) {
+		struct entry *e = &idx[nidx++];
+		char *w[7];
+		int n = 0;
+
+		for (w[n] = strtok(l.v[i], " "); w[n] && n < 6;)
+			w[++n] = strtok(NULL, " ");
+		if (n != 6 || !w[6] || strlen(w[3]) != 64)
+			die("%s: bad line %lu", path, (unsigned long)i + 1);
+		check_word(w[0]);
+		check_word(w[1]);
+		check_word(w[2]);
+		e->name = w[0];
+		e->ver = w[1];
+		e->rel = w[2];
+		e->sum = w[3];
+		e->size = atoll(w[4]);
+		e->full = atoll(w[5]);
+		e->deps = w[6];
+	}
+	return 1;
+}
+
+static struct entry *lookup(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < nidx; i++)
+		if (strcmp(idx[i].name, name) == 0)
+			return &idx[i];
+	return NULL;
+}
+
+/* Is sig the signature of file, made with the private half of pub? */
+static int signed_by(const char *pub, const char *file, const char *sig)
+{
+	char *argv[] = { "openssl", "pkeyutl", "-verify", "-pubin", "-inkey",
+		(char *)pub, "-rawin", "-in", (char *)file, "-sigfile",
+		(char *)sig, NULL };
+
+	return exists(pub) && run(NULL, "/dev/null", argv);
+}
+
+static int fetch(const char *what, const char *to, int fresh)
+{
+	char from[PATH_MAX], part[PATH_MAX];
+	/* A progress bar for packages, not for the few bytes of an index. */
+	int bar = isatty(2) && strncmp(what, "latest/", 7) != 0;
+	char *argv[] = { NCP, bar ? "-c" : "-cq", "-o", part, from, NULL };
+	int i;
+
+	pathf(from, "%s/%s", url_base, what);
+	pathf(part, "%s.part", to);
+	if (fresh)
+		unlink(part);
+	for (i = 0; i < TRIES; i++) {
+		if (i)
+			sleep(2);
+		if (run(NULL, NULL, argv))
+			return rename(part, to) == 0;
+	}
+	return 0;
+}
+
+/* The number in the first line of a key file, "kosmos-key <n>"; or 0. */
+static long key_number(const char *path)
+{
+	char line[128];
+	long n;
+
+	return read_word(path, line, sizeof(line)) &&
+	       sscanf(line, "kosmos-key %ld", &n) == 1 ? n : 0;
+}
+
+/*
+ * Get the index and check it. The main key may have changed: a new one
+ * counts if the reserve key signed it and its number is higher. store:
+ * remember it for the next time (root only).
+ */
+static void get_index(int store)
+{
+	static char dir[PATH_MAX], key[PATH_MAX], sig[PATH_MAX];
+	char index[PATH_MAX], isig[PATH_MAX], mine[PATH_MAX], p[PATH_MAX];
+	char tmp[] = "/tmp/kpm-XXXXXX", serial[64];
+	long seen = 0;
+	FILE *f;
+	size_t i;
+	struct list l;
+
+	if (store) {
+		mkdirs(pathf(dir, "%s/net", cache));
+	} else {
+		if (!mkdtemp(tmp))
+			die("%s: %s", tmp, strerror(errno));
+		pathf(dir, "%s", tmp);
+	}
+	pathf(index, "%s/index", dir);
+	pathf(isig, "%s/index.sig", dir);
+	pathf(key, "%s/key", dir);
+	pathf(sig, "%s/key.sig", dir);
+	if (!fetch("latest/download/key", key, 1) ||
+	    !fetch("latest/download/key.sig", sig, 1) ||
+	    !fetch("latest/download/index", index, 1) ||
+	    !fetch("latest/download/index.sig", isig, 1))
+		die("cannot get the index from %s", url_base);
+
+	/* The key in use: the one kpm came with, or a later one. */
+	pathf(mine, "%s/key", top);
+	if (key_number(pathf(p, "%s/key", keys)) >= key_number(mine))
+		pathf(mine, "%s", p);
+	if (!key_number(mine))
+		die("no key in %s", keys);
+	if (key_number(key) > key_number(mine)) {
+		if (!signed_by(pathf(p, "%s/reserve.pub", keys), key, sig))
+			die("the release has a new key, and it is not signed by "
+			    "the reserve key: nothing done");
+		msg("the main key is now number %ld", key_number(key));
+		if (store) {
+			char *argv[] = { "cp", key, mine, NULL };
+
+			pathf(mine, "%s/key", top);
+			if (!run(NULL, NULL, argv))
+				die("cannot write %s", mine);
+		} else {
+			pathf(mine, "%s", key);
+		}
+	}
+
+	/* Without its first line the key file is plain PEM. */
+	l = read_lines(mine);
+	f = fopen(pathf(p, "%s/main.pub", dir), "w");
+	for (i = 1; f && i < l.n; i++)
+		fprintf(f, "%s\n", l.v[i]);
+	if (!f || fclose(f) != 0)
+		die("cannot write %s", p);
+	free_list(&l);
+	if (!signed_by(p, index, isig))
+		die("the index is not signed by the main key: nothing done");
+
+	read_index(index);
+	if (read_word(pathf(p, "%s/serial", top), serial, sizeof(serial)))
+		seen = atol(serial);
+	if (idx_serial < seen)
+		die("the index is older than one seen before (%ld, had %ld): "
+		    "nothing done", idx_serial, seen);
+	if (store) {
+		char *argv[] = { "cp", index, mine, NULL };
+
+		pathf(mine, "%s/index", top);
+		if (!run(NULL, NULL, argv))
+			die("cannot write %s", mine);
+		snprintf(serial, sizeof(serial), "%ld\n", idx_serial);
+		write_safe(pathf(p, "%s/serial", top), serial);
+	}
+	rmrf(dir);
+}
+
+static void human(long long n, char *buf, size_t size)
+{
+	if (n < 1000000)
+		snprintf(buf, size, "%lld kB", (n + 999) / 1000);
+	else
+		snprintf(buf, size, "%.1f MB", (double)n / 1e6);
+}
+
+/* Download the packages of a change (their sum says which) and do it. */
+static void change_from_index(struct entry **e, size_t n, const char *release,
+			      int keep)
+{
+	char dir[PATH_MAX], file[PATH_MAX], what[PATH_MAX], sz[32];
+	struct pkgs in = { NULL, 0 };
+	struct statvfs vfs;
+	long long size = 0, full = 0;
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		size += e[i]->size;
+		full += e[i]->full;
+	}
+	mkdirs(pathf(dir, "%s/net", cache));
+	if (statvfs(top, &vfs) == 0 &&
+	    (long long)vfs.f_bavail * (long long)vfs.f_frsize <
+	    size + full + full / 5 + 100000000)
+		die("not enough room: this needs %lld MB free",
+		    (size + full + full / 5) / 1000000 + 100);
+	human(size, sz, sizeof(sz));
+	msg("%lu packages, %s to download", (unsigned long)n, sz);
+
+	for (i = 0; i < n; i++) {
+		pathf(file, "%s/%s-%s.tar.zst", dir, e[i]->name, e[i]->ver);
+		pathf(what, "download/%s/%s-%s.tar.zst", e[i]->rel, e[i]->name,
+		      e[i]->ver);
+		if (!exists(file) || !sum_ok(file, e[i]->sum)) {
+			if (!fetch(what, file, 0))
+				die("cannot download %s", what);
+			/* What was left of another try may be wrong. */
+			if (!sum_ok(file, e[i]->sum) &&
+			    (!fetch(what, file, 1) || !sum_ok(file, e[i]->sum))) {
+				unlink(file);
+				die("%s: not what the index says: nothing done",
+				    what);
+			}
+		}
+		add_pkg(&in, e[i]->name, e[i]->ver, file, e[i]->sum, 0);
+	}
+	change(&in, NULL, release, keep);
+	rmrf(dir);
+}
+
+static int installed_release(char *buf, size_t size)
+{
+	char p[PATH_MAX];
+
+	return read_word(pathf(p, "%s/release", top), buf, size);
+}
+
+static int is_local(const char *name)
+{
+	char p[PATH_MAX];
+
+	return exists(pathf(p, "%s/%s/origin", db, name));
+}
+
+static int is_installed(const char *name)
+{
+	char v[256];
+
+	return installed_version(name, v, sizeof(v));
+}
+
+static int empty_db(void)
+{
+	struct dirent *de;
+	DIR *d = opendir(db);
+	int n = 0;
+
+	while (d && (de = readdir(d)))
+		n += de->d_name[0] != '.';
+	if (d)
+		closedir(d);
+	return n == 0;
+}
+
+/* Mark in want[] a package and what it lacks. */
+static void want_entry(char *want, const char *name, int depth)
+{
+	struct entry *e = lookup(name);
+	char *deps, *d, *save_ptr;
+
+	if (depth > MAX_DEPTH)
+		die("%s: dependency loop", name);
+	if (!e)
+		die("%s: not in Kosmos %s; to build it from its recipe: "
+		    "kpm install -s %s", name, idx_ver, name);
+	if (want[e - idx])
+		return;
+	want[e - idx] = 1;
+	if (strcmp(e->deps, "-") == 0)
+		return;
+	deps = xstrdup(e->deps);
+	for (d = strtok_r(deps, ",", &save_ptr); d;
+	     d = strtok_r(NULL, ",", &save_ptr))
+		if (!is_installed(d))
+			want_entry(want, d, depth + 1);
+	free(deps);
+}
+
+/* The wanted entries, in the order of the index: glibc comes early. */
+static struct entry **wanted(const char *want, size_t *n)
+{
+	struct entry **l = xmalloc((nidx + 1) * sizeof(*l));
+	size_t i;
+
+	*n = 0;
+	for (i = 0; i < nidx; i++)
+		if (want[i])
+			l[(*n)++] = &idx[i];
+	return l;
+}
+
+/*
+ * Compare with the index. A package counts as the same if it is the very
+ * file of the index. Those built with -s are the user's: only named.
+ */
+static struct entry **news(size_t *n, int print)
+{
+	char *want = xmalloc(nidx + 1), p[PATH_MAX], sum[128], ver[256], sz[32];
+	struct entry **l;
+	long long size = 0;
+	size_t i;
+
+	memset(want, 0, nidx + 1);
+	for (i = 0; i < nidx; i++) {
+		struct entry *e = &idx[i];
+
+		if (!installed_version(e->name, ver, sizeof(ver)))
+			continue;
+		if (is_local(e->name)) {
+			if (print)
+				msg("%s: built by you, Kosmos has %s; build it again "
+				    "with kpm install -s %s", e->name, e->ver, e->name);
+			continue;
+		}
+		if (!read_word(pathf(p, "%s/%s/sum", db, e->name), sum, sizeof(sum)) ||
+		    strcmp(sum, e->sum) != 0)
+			want_entry(want, e->name, 0);
+	}
+	l = wanted(want, n);
+	free(want);
+	for (i = 0; print && i < *n; i++) {
+		if (!installed_version(l[i]->name, ver, sizeof(ver)))
+			printf("%s %s (new)\n", l[i]->name, l[i]->ver);
+		else if (strcmp(ver, l[i]->ver) == 0)
+			printf("%s %s (built again)\n", l[i]->name, ver);
+		else
+			printf("%s %s -> %s\n", l[i]->name, ver, l[i]->ver);
+		size += l[i]->size;
+	}
+	if (print) {
+		human(size, sz, sizeof(sz));
+		if (*n)
+			msg("Kosmos %s: %lu packages, %s", idx_ver,
+			    (unsigned long)*n, sz);
+		else
+			msg("Kosmos %s: up to date", idx_ver);
+	}
+	return l;
+}
+
+/* ---- Commands ------------------------------------------------------- */
+
+static void install_source(const char *name, int depth, int force, int local);
+
+/* Install one package or, for a dependency, make sure it is there. */
+static void install_index(const char *name)
+{
+	char *want = xmalloc(nidx + 1), rel[64];
+	struct entry **l;
+	size_t n;
+
+	memset(want, 0, nidx + 1);
+	if (installed_release(rel, sizeof(rel)) ? strcmp(rel, idx_ver) != 0
+						: !empty_db())
+		die("this system is not at Kosmos %s yet: kpm update first", idx_ver);
+	want_entry(want, name, 0);
+	l = wanted(want, &n);
+	change_from_index(l, n, idx_ver, 0);
+	free(l);
+	free(want);
+}
+
+static void install_source(const char *name, int depth, int force, int local)
+{
+	char ver[256], old[256], p[PATH_MAX], file[PATH_MAX];
+	struct pkgs in = { NULL, 0 };
+	struct list deps;
+	size_t i;
+
+	if (depth > MAX_DEPTH)
+		die("%s: dependency loop", name);
+	recipe_version(name, ver, sizeof(ver));
+	if (!force && installed_version(name, old, sizeof(old)) &&
+	    strcmp(old, ver) == 0)
+		return;
+	deps = depends_of(pathf(p, "%s/%s", repo, name));
+	for (i = 0; i < deps.n; i++) {
+		if (!lookup(deps.v[i]))
+			install_source(deps.v[i], depth + 1, 0, local);
+		else if (!is_installed(deps.v[i]))
+			install_index(deps.v[i]);
+	}
+	free_list(&deps);
+
+	pkg_path(file, name, ver);
+	if (!exists(file))
+		build(name);
+	add_pkg(&in, name, ver, file, NULL, local);
+	change(&in, NULL, NULL, 0);
+}
+
+static void remove_pkgs(char **names, int n)
+{
+	struct list out = { NULL, 0 };
+	char p[PATH_MAX];
+	struct dirent *de;
+	size_t i;
+	DIR *d;
+
+	for (i = 0; i < (size_t)n; i++) {
+		check_name(names[i]);
+		if (!is_installed(names[i]))
+			die("%s: not installed", names[i]);
+		if (!in_list(&out, names[i]))
+			add(&out, names[i]);
+	}
+	d = opendir(db);
+	while (d && (de = readdir(d))) {
+		struct list deps;
+
+		if (de->d_name[0] == '.' || in_list(&out, de->d_name))
+			continue;
+		deps = depends_of(pathf(p, "%s/%s", db, de->d_name));
+		for (i = 0; i < out.n; i++)
+			if (in_list(&deps, out.v[i]))
+				die("%s: needed by %s", out.v[i], de->d_name);
+		free_list(&deps);
+	}
+	if (d)
+		closedir(d);
+	change(NULL, &out, NULL, 0);
+}
+
 static void print_pkg(const char *name)
 {
 	char ver[256] = "?";
 
 	installed_version(name, ver, sizeof(ver));
-	printf("%s %s\n", name, ver);
+	printf("%s %s%s\n", name, ver, is_local(name) ? " (built by you)" : "");
 }
 
-static void update_pkg(const char *name)
+static void update_source(const char *name)
 {
 	char ver[256], old[256], p[PATH_MAX];
 
@@ -748,65 +1981,137 @@ static void update_pkg(const char *name)
 	installed_version(name, old, sizeof(old));
 	if (strcmp(ver, old) != 0) {
 		msg("%s: %s -> %s", name, old, ver);
-		install(name, 0, 0);
+		install_source(name, 0, 0, is_local(name));
 	}
+}
+
+static void update(void)
+{
+	struct entry **l;
+	char rel[64];
+	size_t n;
+
+	get_index(1);
+	l = news(&n, 1);
+	if (n)
+		change_from_index(l, n, idx_ver, 1);
+	else if (!installed_release(rel, sizeof(rel)) || strcmp(rel, idx_ver) != 0)
+		change(NULL, NULL, idx_ver, 0);
+	free(l);
+}
+
+/* One kpm at a time. The lock goes when the program ends. */
+static void lock(void)
+{
+	char p[PATH_MAX];
+	struct flock fl = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+	int fd = open(pathf(p, "%s/lock", top), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+
+	if (fd < 0)
+		die("%s: %s", p, strerror(errno));
+	if (fcntl(fd, F_SETLK, &fl) < 0)
+		die("another kpm is at work");
 }
 
 static void usage(void)
 {
-	fputs("usage: kpm build|install|remove pkg...\n"
-	      "       kpm list|update\n", stderr);
+	fputs("usage: kpm check|update|back|resume|list\n"
+	      "       kpm install [-s] pkg...\n"
+	      "       kpm remove|build pkg...\n"
+	      "       kpm update -s\n", stderr);
 	exit(1);
+}
+
+static const char *setting(const char *name, const char *def)
+{
+	const char *v = getenv(name);
+
+	return v && *v ? v : def;
 }
 
 int main(int argc, char *argv[])
 {
 	const char *cmd;
-	int i;
+	char p[PATH_MAX];
+	int i, src;
+	size_t n;
 
 	if (argc < 2)
 		usage();
 	cmd = argv[1];
+	src = argc > 2 && strcmp(argv[2], "-s") == 0;
 
-	repo = getenv("KPM_REPO");
-	if (!repo || !*repo)
-		repo = "/var/db/kosmos/repo";
-	cache = getenv("KPM_CACHE");
-	if (!cache || !*cache)
-		cache = "/var/cache/kosmos";
-	root = getenv("KPM_ROOT");
-	if (!root || !*root)
-		root = "/";
-	pathf(db, "%s%svar/db/kosmos/installed", root,
-	      root[strlen(root) - 1] == '/' ? "" : "/");
-	if (strcmp(root, "/") == 0)
-		root = "";
+	repo = setting("KPM_REPO", "/var/db/kosmos/repo");
+	cache = setting("KPM_CACHE", "/var/cache/kosmos");
+	url_base = setting("KPM_URL", URL);
+	keys = setting("KPM_KEYS", KEYS);
+	root = setting("KPM_ROOT", "/");
+	pathf(p, "%s", root);
+	for (n = strlen(p); n > 0 && p[n - 1] == '/';)
+		p[--n] = '\0';
+	root = xstrdup(p); /* "" is the system itself */
+	pathf(top, "%s/var/db/kosmos", root);
+	pathf(db, "%s/installed", top);
+	pathf(txn, "%s/txn", top);
+	umask(022);
 
 	if (strcmp(cmd, "list") == 0) {
 		each_installed(print_pkg);
 		return 0;
 	}
-
-	if (strcmp(cmd, "build") != 0 && geteuid() != 0 && !*root)
-		die("%s: must be root", cmd);
-	mkdirs(db);
-	umask(022);
-
-	if (strcmp(cmd, "update") == 0) {
-		each_installed(update_pkg);
+	if (strcmp(cmd, "build") == 0) {
+		if (argc < 3)
+			usage();
+		for (i = 2; i < argc; i++)
+			build(argv[i]);
 		return 0;
 	}
-	if (argc < 3)
-		usage();
-	for (i = 2; i < argc; i++) {
-		if (strcmp(cmd, "build") == 0)
-			build(argv[i]);
-		else if (strcmp(cmd, "install") == 0)
-			install(argv[i], 0, 1);
-		else if (strcmp(cmd, "remove") == 0)
-			remove_pkg(argv[i]);
-		else
-			usage();
+	if (strcmp(cmd, "check") == 0) {
+		int store = geteuid() == 0 || *root;
+
+		if (store) {
+			mkdirs(db);
+			lock();
+		}
+		get_index(store);
+		free(news(&n, 1));
+		return 0;
 	}
-	return 0;
+
+	if (geteuid() != 0 && !*root)
+		die("%s: must be root", cmd);
+	mkdirs(db);
+	lock();
+	if (strcmp(cmd, "back") == 0) {
+		go_back();
+		return 0;
+	}
+	resume();
+	if (strcmp(cmd, "resume") == 0)
+		return failed;
+
+	if (strcmp(cmd, "update") == 0) {
+		if (src)
+			each_installed(update_source);
+		else
+			update();
+		return failed;
+	}
+	if (argc < 3 + src)
+		usage();
+	if (strcmp(cmd, "remove") == 0) {
+		remove_pkgs(argv + 2, argc - 2);
+		return failed;
+	}
+	if (strcmp(cmd, "install") != 0)
+		usage();
+	/* With no release known yet, all there is are the recipes. */
+	read_index(pathf(p, "%s/index", top));
+	for (i = 2 + src; i < argc; i++) {
+		if (src || !nidx)
+			install_source(argv[i], 0, 1, src);
+		else
+			install_index(argv[i]);
+	}
+	return failed;
 }

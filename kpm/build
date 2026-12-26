@@ -1,2 +1,6 @@
 make
 make DESTDIR="$1" PREFIX=/usr install
+# The public keys that say which releases to trust.
+for f in key reserve.pub; do
+	[ ! -f $f ] || install -Dm644 $f "$1/usr/share/kosmos/keys/$f"
+done

@@ -7,6 +7,8 @@ MANDIR  ?= $(PREFIX)/share/man/man8
 CC      ?= cc
 CFLAGS  ?= -O2
 CFLAGS  += -std=c99 -Wall -Wextra -pedantic
+# Static: it must work when the system's libc does not.
+LDFLAGS += -static
 
 all: kpm
 

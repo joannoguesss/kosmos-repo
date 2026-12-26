@@ -1,0 +1,159 @@
+#!/bin/sh
+# mkrelease - make a Kosmos release: every package, built in a clean
+# Kosmos, and the index that says what they are.
+#
+#   doas sh mkrelease root dir
+#       First round: a Kosmos in dir, out of the recipes. It is built with
+#       the tools and libraries of this system, so it is only a workshop.
+#   doas sh mkrelease build dir
+#       Second round: everything again, inside dir. Goes on where it was
+#       left; logs in dir/var/cache/kosmos/log.
+#   sh mkrelease index dir version serial out [old-index]
+#       Put the packages and the index in out, ready to sign. With the
+#       index of an earlier release, packages of the same version stay
+#       where they are. serial must be higher than any before.
+#   sh mkrelease keys dir
+#       Once: the main and the reserve key, each under its password, and
+#       their public halves. key and reserve.pub go in the kpm recipe; the
+#       .pem files must never leave dir but to a safe place.
+#   sh mkrelease sign dir out
+#       Sign the index with the main key of dir. Asks for its password.
+#
+# dir/var/cache/kosmos/src may hold sources beforehand.
+set -e
+repo=${KPM_REPO:-/var/db/kosmos/repo}
+jobs=${JOBS:-4}
+
+die() { echo "mkrelease: $*" >&2; exit 1; }
+
+# Everything there is a recipe for, the base first and in its order. Then
+# ncp and which: others need them to download and to build.
+all() {
+	sed 's/[ 	]*#.*//; /^$/d' "$repo/base/depends"
+	printf '%s\n' base ncp which
+	for p in "$repo"/*/version; do
+		p=${p%/version}; p=${p##*/}
+		case $p in base|ncp|which) continue ;; esac
+		grep -qx "$p" "$repo/base/depends" || echo "$p"
+	done
+}
+
+# Run a script inside $1. The mounts go away with the last process.
+inside() {
+	unshare -m sh -ec '
+		mount --make-rprivate /
+		mount --bind /dev "$1/dev"
+		mount --bind /dev/pts "$1/dev/pts"
+		mount -t proc proc "$1/proc"
+		mount -t tmpfs tmpfs "$1/dev/shm"
+		exec chroot "$1" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root \
+			TERM=dumb LC_ALL=C.UTF-8 MAKEFLAGS=-j'"${MAKEJOBS:-4}"' \
+			JOBS='"$jobs"' /bin/sh -e /tmp/mkrelease.sh' sh "$1"
+}
+
+case ${1-} in
+root)
+	[ $# = 2 ] || die "usage: mkrelease root dir"
+	exec sh "$repo/mkroot" "$2"
+	;;
+build)
+	[ $# = 2 ] && [ "$(id -u)" = 0 ] || die "usage: doas sh mkrelease build dir"
+	root=$(cd "$2" && pwd -P)
+	[ "$root" != / ] && [ -x "$root/usr/bin/kpm" ] || die "$root: no Kosmos there"
+	c=$root/var/cache/kosmos
+	mkdir -p "$c/log" "$c/pkg"
+	rm -rf "$root/var/db/kosmos/repo"
+	mkdir -p "$root/var/db/kosmos/repo"
+	cp -R "$repo/." "$root/var/db/kosmos/repo/"
+	cp /etc/resolv.conf "$root/etc/resolv.conf"
+	all > "$c/all"
+	sed 's/[ 	]*#.*//; /^$/d' "$repo/base/depends" > "$c/base"
+	cat > "$root/tmp/mkrelease.sh" <<- 'EOF'
+	cd /var/cache/kosmos
+	cat > one <<- 'END'
+	v=$(cat /var/db/kosmos/repo/$1/version)
+	[ ! -f pkg/$1-$v.tar.zst ] || exit 0
+	s=$(date +%s)
+	if kpm build $1 > log/$1 2>&1; then r=ok; else r=FAILED; fi
+	echo "$r $1 $(($(date +%s) - s)) s"
+	END
+	# The base only needs what is here already: several at a time.
+	xargs -n 1 -P "$JOBS" sh one < base
+	# The rest need each other, installed.
+	for p in $(grep -vxFf base all); do
+		v=$(cat /var/db/kosmos/repo/$p/version)
+		if [ -f pkg/$p-$v.tar.zst ] && kpm list | grep -qx "$p $v"; then
+			continue
+		fi
+		s=$(date +%s)
+		if kpm install $p > log/$p 2>&1; then r=ok; else r=FAILED; fi
+		echo "$r $p $(($(date +%s) - s)) s"
+	done
+	rm one
+	EOF
+	inside "$root"
+	rm -f "$root/tmp/mkrelease.sh" "$root/etc/resolv.conf"
+	bad=
+	for p in $(cat "$c/all"); do
+		[ -f "$c/pkg/$p-$(cat "$repo/$p/version").tar.zst" ] || bad="$bad $p"
+	done
+	[ -z "$bad" ] || die "not built:$bad"
+	;;
+index)
+	[ $# -ge 5 ] || die "usage: mkrelease index dir version serial out [old-index]"
+	c=$2/var/cache/kosmos/pkg ver=$3 serial=$4 out=$5 old=${6-}
+	mkdir -p "$out"
+	echo "kosmos $ver $serial $(date -u +%Y-%m-%d)" > "$out/index.new"
+	for p in $(all); do
+		v=$(cat "$repo/$p/version")
+		if [ -n "$old" ] && l=$(grep "^$p $v " "$old"); then
+			echo "$l" >> "$out/index.new"
+			continue
+		fi
+		f=$p-$v.tar.zst
+		[ -f "$c/$f" ] || die "$f: not built"
+		dep=$(tar -I zstd -xOf "$c/$f" ./.kpm/depends 2>/dev/null |
+			sed 's/[ 	]*#.*//; /^$/d' | paste -sd, -) || :
+		ln -f "$c/$f" "$out/" 2>/dev/null || cp "$c/$f" "$out/"
+		echo "$p $v $ver $(sha256sum < "$c/$f" | cut -d' ' -f1)" \
+			"$(stat -c %s "$c/$f")" \
+			"$(tar -I zstd -xOf "$c/$f" ./.kpm/size) ${dep:--}" >> "$out/index.new"
+	done
+	mv "$out/index.new" "$out/index"
+	echo "-> $out: Kosmos $ver, $(ls "$out" | grep -c zst) packages," \
+		"$(du -sm "$out" | cut -f1) MB"
+	;;
+keys)
+	[ $# = 2 ] || die "usage: mkrelease keys dir"
+	[ ! -e "$2" ] || die "$2 is there already"
+	umask 077
+	mkdir -p "$2"
+	cd "$2"
+	# A password typed wrong leaves nothing behind: just run it again.
+	dir=$(pwd -P)
+	trap '[ -s key.sig ] || { cd /; rm -rf "$dir"; echo "-> no keys made, try again" >&2; }' EXIT
+	# The bare keys only live in these variables, never on the disk.
+	for k in main reserve; do
+		echo "-> $k key: choose its password, twice"
+		bare=$(openssl genpkey -algorithm ed25519)
+		echo "$bare" | openssl pkcs8 -topk8 -scrypt -out $k.pem
+		echo "$bare" | openssl pkey -pubout -out $k.pub
+	done
+	{ echo "kosmos-key 1"; cat main.pub; } > key
+	echo "$bare" | openssl pkeyutl -sign -inkey /dev/stdin -rawin \
+		-in key -out key.sig
+	rm main.pub
+	chmod 644 key key.sig reserve.pub
+	echo "-> $2: main.pem and reserve.pem are secret, the rest is not"
+	;;
+sign)
+	[ $# = 3 ] || die "usage: mkrelease sign dir out"
+	openssl pkeyutl -sign -inkey "$2/main.pem" -rawin -in "$3/index" \
+		-out "$3/index.sig"
+	cp "$2/key" "$2/key.sig" "$3/"
+	;;
+*)
+	sed -n '2,/^set/s/^# \{0,1\}//p' "$0" >&2
+	exit 1
+	;;
+esac

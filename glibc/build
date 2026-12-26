@@ -17,6 +17,8 @@ make DESTDIR="$1" install
 sed '/RTLDLIST=/s@/usr@@g' -i "$1/usr/bin/ldd"
 make DESTDIR="$1" localedata/install-locales
 rm -f "$1/usr/share/info/dir"
+# ldconfig makes this one on each system.
+rm -f "$1/etc/ld.so.cache"
 # The loader lives in /usr/lib; programs look for it in /lib64.
 mkdir -p "$1/lib64"
 ln -sf ../lib/ld-linux-x86-64.so.2 "$1/lib64/ld-linux-x86-64.so.2"

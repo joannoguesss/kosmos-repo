@@ -5,13 +5,15 @@ Recipes for `kpm`, the Kosmos package manager. One directory per package:
 | File | What it holds |
 |---|---|
 | `version` | One line, e.g. `2.23` |
-| `source` | One `url md5` per line, or a path inside the recipe (`files/foo.c`). A third word, `keep`, leaves an archive packed |
+| `source` | One `url sum` per line (md5 or sha256), or a path inside the recipe (`files/foo.c`). A third word, `keep`, leaves an archive packed |
 | `depends` | Optional, one package name per line |
 | `build` | `sh -e` script run in the unpacked source; `$1` is DESTDIR |
-| `post-install` | Optional `sh -e` script run in `/` after installing |
+| `post-install` | Optional `sh -e` script run in `/` after installing; `$KPM_OLD` is the version it replaces |
+| `keep-old` | Optional, empty: an upgrade keeps the files of the version before (the kernel) |
+| `no-strip` | Optional, empty: leave the debugging symbols in |
 
-Existing files under `/etc` are never overwritten: kpm writes the new copy
-as `<file>.new`.
+Files under `/etc` that you changed are never overwritten: kpm writes the
+new copy as `<file>.new`.
 
 On the system the recipes live in `/var/db/kosmos/repo`. To get them there
 without git:
@@ -46,7 +48,13 @@ On a running system, `kpm install` of a base package replaces files in use
 - `git` carries its own small libcurl inside, for https. There is no
   `curl` package.
 - `grub` is the UEFI version, and never writes to the disk's boot loader.
-- `libffi` is built for the CPU it is compiled on.
+- `gmp` (and with it `mpfr` and `mpc`) and `libffi` are built for any
+  64-bit PC, not for the CPU they are compiled on.
+
+## Making a release
+
+`mkrelease` builds every package in a clean Kosmos, in two rounds, and
+writes the index to sign. See the top of the script.
 
 ## Packages
 

@@ -1,2 +1,4 @@
+# 1.1, until it is published in the ncp repository.
+patch -Np1 -i ncp-1.1-timeout.patch
 make
 make DESTDIR="$1" PREFIX=/usr install

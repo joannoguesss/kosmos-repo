@@ -1,0 +1,7 @@
+# The kernel this one replaces is GRUB's "previous kernel" from now on.
+new=$(readlink /boot/vmlinuz-kosmos)
+old=vmlinuz-${KPM_OLD-}
+if [ -n "${KPM_OLD-}" ] && [ "$old" != "$new" ] && [ -f "/boot/$old" ]; then
+	ln -sf "$old" /boot/vmlinuz-kosmos-old.tmp
+	mv -T /boot/vmlinuz-kosmos-old.tmp /boot/vmlinuz-kosmos-old
+fi

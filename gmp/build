@@ -1,6 +1,8 @@
 # gcc 15 treats () as (void)
 sed -i '/long long t1;/,+1s/()/(...)/' configure
-./configure --prefix=/usr --enable-cxx --disable-static \
+# none: plain C and nothing of the CPU it is compiled on. Without it GMP
+# is made for that CPU alone, and MPFR and MPC copy its flags.
+./configure --prefix=/usr --host=none-linux-gnu --enable-cxx --disable-static \
 	--docdir=/usr/share/doc/gmp-6.3.0
 make
 make html

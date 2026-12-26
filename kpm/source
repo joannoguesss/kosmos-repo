@@ -1,3 +1,5 @@
 files/kpm.c
 files/kpm.8
 files/Makefile
+files/key
+files/reserve.pub
