@@ -70,11 +70,24 @@ wireplumber, wpa_supplicant, zram.
 
 The desktop (install `kosmos-desktop`, which brings the rest): bright,
 cairo, fcft, font-ibm-vga, fontconfig, foot, freetype, fribidi, fuzzel,
-harfbuzz, json-c, kbar, kosmos-desktop, libdisplay-info, libdrm, libevdev,
-libinput, libpng, libxkbcommon, mesa, pango, seatd, sway, swaybg, swaylock,
+harfbuzz, json-c, kbar, kosmos-desktop, kosmos-explorer, libdisplay-info,
+libdrm, libevdev, libinput, libpng, libxkbcommon, mesa, pango, seatd, sway, swaybg, swaylock,
 utf8proc, wayland, wlroots, xkeyboard-config.
 
-For the graphics of the ThinkPad L480: i915-firmware.
+Who uses it must be in the groups `audio`, `video` and `seat`, and have
+these lines at the end of `~/.bash_profile`:
+
+```
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+pipewire-start
+if [ "$(tty)" = /dev/tty1 ] && sway-start -w; then exec sway-start; fi
+```
+
+For the graphics of the ThinkPad L480: i915-firmware, which GRUB loads if
+`/boot/grub/grub.cfg` names it (see `/usr/share/kosmos/grub.cfg`).
+
+`kosmos-explorer` is written in Rust. Its recipe downloads the official
+compiler, uses it and throws it away: Kosmos has no Rust.
 
 Only to build the desktop: cmake, hwdata, llvm, mesa-clc, python-mako,
 python-yaml, scdoc, spirv-headers, spirv-llvm-translator, spirv-tools,

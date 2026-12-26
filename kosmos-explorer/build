@@ -1,0 +1,15 @@
+# Kosmos has no Rust and does not get one: the official compiler is
+# unpacked here, used, and thrown away with the build directory.
+mkdir rust
+tar -xf rustc-1.85.1-x86_64-unknown-linux-gnu.tar.xz -C rust --strip-components=2
+tar -xf rust-std-1.85.1-x86_64-unknown-linux-gnu.tar.xz -C rust --strip-components=2
+
+rust/bin/rustc --edition 2021 -C opt-level=2 -C strip=symbols \
+	-o kosmos-explorer main.rs
+
+install -Dm755 kosmos-explorer "$1/usr/bin/kosmos-explorer"
+install -Dm644 kosmos-explorer.desktop \
+	"$1/usr/share/applications/kosmos-explorer.desktop"
+# Starts the program that empties the trash together with the desktop.
+install -Dm644 kosmos-explorer.conf \
+	"$1/etc/sway/config.d/kosmos-explorer.conf"

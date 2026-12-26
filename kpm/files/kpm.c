@@ -41,6 +41,7 @@
  */
 
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -292,6 +293,13 @@ static int read_word(const char *path, char *buf, size_t size)
 	}
 	free_list(&l);
 	return found;
+}
+
+static int installed_release(char *buf, size_t size)
+{
+	char p[PATH_MAX];
+
+	return read_word(pathf(p, "%s/release", top), buf, size);
 }
 
 static void write_file(const char *path, const char *text)
@@ -1503,8 +1511,15 @@ static void change(const struct pkgs *in, const struct list *out,
 			snprintf(old, sizeof(old), "%s\n", k->sum);
 			write_file(pathf(p, "%s/db/%s/sum", txn, k->name), old);
 		}
-		if (k->local)
-			write_file(pathf(p, "%s/db/%s/origin", txn, k->name), "local\n");
+		if (k->local) {
+			/* With the release of now, for is_taken_over(). */
+			char rel[64];
+
+			snprintf(old, sizeof(old), "local\n");
+			if (installed_release(rel, sizeof(rel)))
+				snprintf(old, sizeof(old), "local %s\n", rel);
+			write_file(pathf(p, "%s/db/%s/origin", txn, k->name), old);
+		}
 		plan_db(k->name, k);
 	}
 	for (i = 0; out && i < out->n; i++) {
@@ -1791,18 +1806,65 @@ static void change_from_index(struct entry **e, size_t n, const char *release,
 	rmrf(dir);
 }
 
-static int installed_release(char *buf, size_t size)
-{
-	char p[PATH_MAX];
-
-	return read_word(pathf(p, "%s/release", top), buf, size);
-}
-
 static int is_local(const char *name)
 {
 	char p[PATH_MAX];
 
 	return exists(pathf(p, "%s/%s/origin", db, name));
+}
+
+/* Compare versions: numbers by value, the rest letter by letter. */
+static int compare_versions(const char *a, const char *b)
+{
+	while (*a && *b) {
+		if (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+			char *enda, *endb;
+			unsigned long long x = strtoull(a, &enda, 10);
+			unsigned long long y = strtoull(b, &endb, 10);
+
+			if (x != y)
+				return x < y ? -1 : 1;
+			a = enda;
+			b = endb;
+		} else if (*a != *b) {
+			return (unsigned char)*a < (unsigned char)*b ? -1 : 1;
+		} else {
+			a++;
+			b++;
+		}
+	}
+	return (*a != 0) - (*b != 0);
+}
+
+/*
+ * A package built with -s is the user's until Kosmos publishes it anew:
+ * in a release later than the one the system had when it was built, and
+ * not in an older version. kpm 0.5 did not write down that release.
+ */
+static int is_taken_over(const struct entry *e, const char *ver)
+{
+	char p[PATH_MAX], line[128], rel[64];
+
+	if (compare_versions(e->ver, ver) < 0)
+		return 0;
+	if (!read_word(pathf(p, "%s/%s/origin", db, e->name), line, sizeof(line)) ||
+	    sscanf(line, "local %63s", rel) != 1)
+		return 1;
+	return compare_versions(e->rel, rel) > 0;
+}
+
+static void print_left_alone(const struct entry *e, const char *ver)
+{
+	int c = compare_versions(ver, e->ver);
+
+	if (c > 0)
+		msg("%s %s: built by you, newer than the one of Kosmos (%s)",
+		    e->name, ver, e->ver);
+	else if (c == 0)
+		msg("%s %s: built by you", e->name, ver);
+	else
+		msg("%s %s: built by you; Kosmos has %s, to use it: "
+		    "kpm install %s", e->name, ver, e->ver, e->name);
 }
 
 static int is_installed(const char *name)
@@ -1864,7 +1926,7 @@ static struct entry **wanted(const char *want, size_t *n)
 
 /*
  * Compare with the index. A package counts as the same if it is the very
- * file of the index. Those built with -s are the user's: only named.
+ * file of the index. For those built with -s, see is_taken_over().
  */
 static struct entry **news(size_t *n, int print)
 {
@@ -1880,9 +1942,10 @@ static struct entry **news(size_t *n, int print)
 		if (!installed_version(e->name, ver, sizeof(ver)))
 			continue;
 		if (is_local(e->name)) {
-			if (print)
-				msg("%s: built by you, Kosmos has %s; build it again "
-				    "with kpm install -s %s", e->name, e->ver, e->name);
+			if (is_taken_over(e, ver))
+				want_entry(want, e->name, 0);
+			else if (print)
+				print_left_alone(e, ver);
 			continue;
 		}
 		if (!read_word(pathf(p, "%s/%s/sum", db, e->name), sum, sizeof(sum)) ||
@@ -1895,7 +1958,8 @@ static struct entry **news(size_t *n, int print)
 		if (!installed_version(l[i]->name, ver, sizeof(ver)))
 			printf("%s %s (new)\n", l[i]->name, l[i]->ver);
 		else if (strcmp(ver, l[i]->ver) == 0)
-			printf("%s %s (built again)\n", l[i]->name, ver);
+			printf("%s %s (%s)\n", l[i]->name, ver, is_local(l[i]->name) ?
+			       "in place of yours" : "built again");
 		else
 			printf("%s %s -> %s\n", l[i]->name, ver, l[i]->ver);
 		size += l[i]->size;
