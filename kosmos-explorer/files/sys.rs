@@ -357,6 +357,24 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     Err(e)
 }
 
+/// Seconds since the computer started, suspended time included.
+pub fn since_boot() -> i64 {
+    #[repr(C)]
+    struct Time {
+        sec: c_long,
+        nsec: c_long,
+    }
+    extern "C" {
+        fn clock_gettime(id: c_int, t: *mut Time) -> c_int;
+    }
+    const CLOCK_BOOTTIME: c_int = 7;
+    let mut t = Time { sec: 0, nsec: 0 };
+    unsafe {
+        clock_gettime(CLOCK_BOOTTIME, &mut t);
+    }
+    t.sec as i64
+}
+
 /// Write to the disk all that is pending on the file system of `dir`.
 pub fn sync_fs(dir: &Path) -> io::Result<()> {
     let f = std::fs::File::open(dir)?;

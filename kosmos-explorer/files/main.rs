@@ -9,6 +9,8 @@ mod keys;
 mod layout;
 mod ops;
 mod paint;
+#[cfg(test)]
+mod safety;
 mod sys;
 mod trash;
 mod usb;

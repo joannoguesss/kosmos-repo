@@ -1066,29 +1066,15 @@ impl App {
     }
 
     fn restore(&mut self) {
-        let mut taken = HashSet::new();
-        let items: Vec<Item> = self
+        let back = self
             .rows
             .iter()
             .zip(&self.selected)
             .filter(|(_, s)| **s)
             .filter_map(|(r, _)| r.trashed.as_ref())
-            .map(|t| {
-                let mut dst = t.original.clone();
-                // Never on top of what is there now.
-                if dst.symlink_metadata().is_ok() || taken.contains(&dst) {
-                    if let (Some(d), Some(n)) = (dst.parent(), dst.file_name()) {
-                        dst = files::free_name(d, n, t.path().is_dir());
-                    }
-                }
-                taken.insert(dst.clone());
-                Item {
-                    src: t.path(),
-                    dst,
-                    replace: false,
-                }
-            })
+            .map(|t| (t.path(), t.original.clone()))
             .collect();
+        let items = ops::restore_items(back);
         if items.is_empty() {
             return;
         }
@@ -1210,7 +1196,7 @@ impl App {
                 if moving {
                     continue;
                 }
-                dst = files::free_name(&dir, name, src.is_dir());
+                dst = files::free_name(&dir, name, src.is_dir(), &HashSet::new());
             } else if dst.symlink_metadata().is_ok() {
                 taken.push(items.len());
             }
@@ -1335,7 +1321,7 @@ impl App {
                             let item = &mut job.items[i];
                             if let (Some(dir), Some(n)) = (item.dst.parent(), item.src.file_name())
                             {
-                                item.dst = files::free_name(dir, n, item.src.is_dir());
+                                item.dst = files::free_name(dir, n, item.src.is_dir(), &HashSet::new());
                             }
                         }
                     }

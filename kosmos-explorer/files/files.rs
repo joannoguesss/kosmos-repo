@@ -1,6 +1,7 @@
 //! What is in a directory, and how to say it.
 
 use crate::sys;
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
@@ -245,7 +246,7 @@ pub fn decode(s: &str) -> PathBuf {
 }
 
 /// A name in `dir` that nothing has, starting from `name`.
-pub fn free_name(dir: &Path, name: &OsStr, folder: bool) -> PathBuf {
+pub fn free_name(dir: &Path, name: &OsStr, folder: bool, taken: &HashSet<PathBuf>) -> PathBuf {
     let bytes = name.as_bytes();
     // "notes (copy).txt": the extension stays at the end.
     let cut = match bytes.iter().rposition(|&b| b == b'.') {
@@ -261,7 +262,7 @@ pub fn free_name(dir: &Path, name: &OsStr, folder: bool) -> PathBuf {
         }
         new.extend_from_slice(&bytes[cut..]);
         let path = dir.join(OsString::from_vec(new));
-        if path.symlink_metadata().is_err() {
+        if path.symlink_metadata().is_err() && !taken.contains(&path) {
             return path;
         }
     }

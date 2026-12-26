@@ -2,9 +2,11 @@
 //! unless it was asked to, and a copy only gets its name once complete.
 
 use crate::{files, sys, trash};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -67,6 +69,9 @@ pub fn protected(path: &Path) -> bool {
         SYSTEM.iter().any(|s| *p == Path::new(s))
             || home.starts_with(p)
             || trash::dir().starts_with(p)
+            // Without these two the trash cannot empty itself.
+            || *p == trash::dir().join("files")
+            || *p == trash::dir().join("info")
     })
 }
 
@@ -89,10 +94,63 @@ pub fn inside(inner: &Path, outer: &Path) -> bool {
     inner.starts_with(outer)
 }
 
+/// Where `path` really is, without following its last name.
+fn real(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(d), Some(n)) => fs::canonicalize(d).map_or_else(|_| path.to_path_buf(), |d| d.join(n)),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// A path as /proc/self/mountinfo writes it: a space is "\040".
+fn unescape(text: &[u8]) -> PathBuf {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < text.len() {
+        let code = text.get(i + 1..i + 4).filter(|_| text[i] == b'\\').and_then(|d| {
+            u8::from_str_radix(std::str::from_utf8(d).ok()?, 8).ok()
+        });
+        match code {
+            Some(c) => {
+                out.push(c);
+                i += 4;
+            }
+            None => {
+                out.push(text[i]);
+                i += 1;
+            }
+        }
+    }
+    PathBuf::from(OsString::from_vec(out))
+}
+
+/// Whether something is mounted on `path` or anywhere inside it. Deleting
+/// there would delete what is mounted: another disk, or through a bind
+/// mount the very folder it shows, which the device number does not tell.
+pub fn mounted_within(path: &Path) -> bool {
+    let path = real(path);
+    // Without /proc there is no telling: the device check still stands.
+    let table = fs::read("/proc/self/mountinfo").unwrap_or_default();
+    table
+        .split(|&b| b == b'\n')
+        .filter_map(|line| line.split(|&b| b == b' ').nth(4))
+        .any(|at| unescape(at).starts_with(&path))
+}
+
+fn mounted(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "something is mounted on or inside {}: eject or unmount it first",
+        show(path)
+    ))
+}
+
 /// Delete a file or a whole directory. Links are removed, not followed,
-/// and it stops at anything mounted inside.
+/// and nothing is touched if something is mounted inside.
 pub fn remove_all(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
+    if mounted_within(path) {
+        return Err(mounted(path));
+    }
     remove_on(path, &meta, meta.dev())
 }
 
@@ -126,11 +184,33 @@ fn check(cancel: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
+/// What was copied, as it was then, so that a move deletes nothing else.
+struct Seen {
+    path: PathBuf,
+    dir: bool,
+    stamp: (u64, u64, i64, i64),
+}
+
+/// Not the inode: on a FAT stick it can be another one a moment later.
+fn stamp(m: &fs::Metadata) -> (u64, u64, i64, i64) {
+    (m.dev(), m.len(), m.mtime(), m.mtime_nsec())
+}
+
 /// Copy `from` to `to`, which must not exist.
-fn copy_into(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
+fn copy_into(
+    from: &Path,
+    to: &Path,
+    cancel: &AtomicBool,
+    seen: &mut Vec<Seen>,
+) -> io::Result<()> {
     check(cancel)?;
     let meta = fs::symlink_metadata(from)?;
     let kind = meta.file_type();
+    seen.push(Seen {
+        path: from.to_path_buf(),
+        dir: kind.is_dir(),
+        stamp: stamp(&meta),
+    });
     if kind.is_symlink() {
         return symlink(fs::read_link(from)?, to);
     }
@@ -138,7 +218,7 @@ fn copy_into(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
         fs::create_dir(to)?;
         for e in fs::read_dir(from)? {
             let e = e?;
-            copy_into(&e.path(), &to.join(e.file_name()), cancel)?;
+            copy_into(&e.path(), &to.join(e.file_name()), cancel, seen)?;
         }
     } else if kind.is_file() {
         let mut input = fs::File::open(from)?;
@@ -186,20 +266,78 @@ fn part(dst: &Path) -> PathBuf {
     dst.with_file_name(name)
 }
 
-/// Put aside what is at `path`: to the trash if it can go there.
-fn make_way(path: &Path) -> io::Result<()> {
-    if protected(path) {
-        return Err(io::Error::other(format!("{} is not touched", show(path))));
+/// Where the old thing waits while the new one takes its name. A name that
+/// can be seen: if something goes wrong it is there to be found.
+fn aside(dst: &Path) -> PathBuf {
+    let base = dst.file_name().unwrap_or(OsStr::new("x")).as_bytes();
+    // Room for the mark in a name of 255 bytes.
+    let base = &base[..base.len().min(230)];
+    let mut n = 1;
+    loop {
+        let mut name = base.to_vec();
+        if n == 1 {
+            name.extend_from_slice(b" (old)");
+        } else {
+            name.extend_from_slice(format!(" (old {n})").as_bytes());
+        }
+        let path = dst.with_file_name(OsString::from_vec(name));
+        if path.symlink_metadata().is_err() {
+            return path;
+        }
+        n += 1;
     }
-    if trash::can_hold(path) {
-        trash::put(path, false)
+}
+
+/// What was replaced: to the trash if it can go there.
+fn discard(old: &Path, original: &Path, root: bool) -> io::Result<()> {
+    if trash::can_hold(old) {
+        trash::put_as(old, original, root)
+    } else if root {
+        command(&["rm", "-rf", "--one-file-system"], &[old])
     } else {
-        remove_all(path)
+        remove_all(old)
+    }
+}
+
+/// Give the name `item.dst` to something new, with `place`. What had that
+/// name waits aside and is only discarded once the new thing is there; if
+/// that fails it gets its name back.
+fn put_in_place(item: &Item, root: bool, place: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    if !item.replace || item.dst.symlink_metadata().is_err() {
+        return place();
+    }
+    if protected(&item.dst) {
+        return Err(io::Error::other(format!("{} is not touched", show(&item.dst))));
+    }
+    if mounted_within(&item.dst) {
+        return Err(mounted(&item.dst));
+    }
+    let rename = |from: &Path, to: &Path| {
+        if root {
+            doas_move(from, to)
+        } else {
+            sys::rename_new(from, to)
+        }
+    };
+    let old = aside(&item.dst);
+    rename(&item.dst, &old)?;
+    let kept = |e: io::Error| {
+        let name = old.file_name().unwrap_or_default().to_string_lossy();
+        io::Error::other(format!("{e}; what was there is now called \"{name}\""))
+    };
+    match place() {
+        Ok(()) => discard(&old, &item.dst, root).map_err(kept),
+        Err(e) if item.dst.symlink_metadata().is_err() => {
+            rename(&old, &item.dst).map_err(kept)?;
+            Err(e)
+        }
+        // Something half done is there: keep both.
+        Err(e) => Err(kept(e)),
     }
 }
 
 /// Copy, without the final name appearing until all is there.
-fn copy(item: &Item, cancel: &AtomicBool) -> io::Result<()> {
+fn copy(item: &Item, cancel: &AtomicBool, seen: &mut Vec<Seen>) -> io::Result<()> {
     if !item.replace && item.dst.symlink_metadata().is_ok() {
         return Err(ErrorKind::AlreadyExists.into());
     }
@@ -207,42 +345,74 @@ fn copy(item: &Item, cancel: &AtomicBool) -> io::Result<()> {
     if temp.symlink_metadata().is_ok() {
         remove_all(&temp)?;
     }
-    let done = copy_into(&item.src, &temp, cancel).and_then(|()| {
-        if item.replace && item.dst.symlink_metadata().is_ok() {
-            make_way(&item.dst)?;
-        }
-        sys::rename_new(&temp, &item.dst)
-    });
+    let done = copy_into(&item.src, &temp, cancel, seen)
+        .and_then(|()| put_in_place(item, false, || sys::rename_new(&temp, &item.dst)));
     if done.is_err() && temp.symlink_metadata().is_ok() {
         let _ = remove_all(&temp);
     }
     done
 }
 
+fn partly(why: &str) -> io::Error {
+    // Never "permission denied": that would offer to move it again as root,
+    // over the copy that is now the only complete one.
+    io::Error::other(format!("copied, but {why}"))
+}
+
+/// The end of a move to another disk: delete what was copied, as long as it
+/// is still what was copied.
+fn remove_copied(seen: &[Seen]) -> io::Result<()> {
+    // Our own write protected directories.
+    for s in seen.iter().filter(|s| s.dir) {
+        if let Ok(m) = fs::symlink_metadata(&s.path) {
+            if m.mode() & 0o200 == 0 && m.uid() == sys::uid() {
+                let mode = fs::Permissions::from_mode(m.mode() | 0o700);
+                let _ = fs::set_permissions(&s.path, mode);
+            }
+        }
+    }
+    let mut left = false;
+    // What is inside a directory comes after it: delete backwards.
+    for s in seen.iter().rev() {
+        let gone = match fs::symlink_metadata(&s.path) {
+            // Its time changes as it is emptied; new files keep it alive.
+            Ok(m) if s.dir && m.is_dir() && m.dev() == s.stamp.0 => {
+                fs::remove_dir(&s.path).is_ok()
+            }
+            Ok(m) if !s.dir && stamp(&m) == s.stamp => fs::remove_file(&s.path).is_ok(),
+            Ok(_) => false,
+            Err(e) => e.kind() == ErrorKind::NotFound,
+        };
+        left |= !gone;
+    }
+    if left {
+        return Err(partly(
+            "some of the original stays: it changed meanwhile or cannot be removed",
+        ));
+    }
+    Ok(())
+}
+
 fn movement(item: &Item, cancel: &AtomicBool) -> io::Result<()> {
     let from = fs::symlink_metadata(&item.src)?;
     let dir = item.dst.parent().ok_or(ErrorKind::InvalidInput)?;
     if from.dev() == fs::metadata(dir)?.dev() {
-        if item.replace && item.dst.symlink_metadata().is_ok() {
-            make_way(&item.dst)?;
-        }
-        match sys::rename_new(&item.src, &item.dst) {
+        match put_in_place(item, false, || sys::rename_new(&item.src, &item.dst)) {
             // EXDEV: two mounts of the same disk.
             Err(e) if e.raw_os_error() == Some(18) => {}
             other => return other,
         }
     }
-    copy(item, cancel)?;
+    let mut seen = Vec::new();
+    copy(item, cancel, &mut seen)?;
     // Only when the copy is safely on the other disk.
-    sys::sync_fs(dir)?;
-    remove_all(&item.src).map_err(|e| {
-        io::Error::new(e.kind(), format!("copied, but the original is still there: {e}"))
-    })
+    sys::sync_fs(dir).map_err(|e| partly(&format!("the disk did not confirm it: {e}")))?;
+    remove_copied(&seen)
 }
 
 fn native(action: Action, item: &Item, cancel: &AtomicBool) -> io::Result<()> {
     match action {
-        Action::Copy => copy(item, cancel),
+        Action::Copy => copy(item, cancel, &mut Vec::new()),
         Action::Move | Action::Rename => movement(item, cancel),
         Action::Trash => trash::put(&item.src, false),
         Action::Delete => remove_all(&item.src),
@@ -300,30 +470,49 @@ pub fn doas_move(src: &Path, dst: &Path) -> io::Result<()> {
     command(&["mv", "--update=none-fail", "-T"], &[src, dst])
 }
 
-fn as_root(action: Action, item: &Item) -> io::Result<()> {
-    if item.replace && item.dst.symlink_metadata().is_ok() {
-        if protected(&item.dst) {
-            return Err(io::Error::other(format!("{} is not touched", show(&item.dst))));
-        }
-        if trash::can_hold(&item.dst) {
-            trash::put(&item.dst, true)?;
-        } else {
-            command(&["rm", "-rf", "--one-file-system"], &[&item.dst])?;
-        }
+/// Copy or move as root. A copy gets its name once it is complete, and a
+/// move to another disk deletes the original only after that.
+fn root_transfer(action: Action, item: &Item) -> io::Result<()> {
+    if !item.replace && item.dst.symlink_metadata().is_ok() {
+        return Err(ErrorKind::AlreadyExists.into());
     }
+    let dir = item.dst.parent().ok_or(ErrorKind::InvalidInput)?;
+    let moving = action != Action::Copy;
+    let from = item.src.symlink_metadata().map(|m| m.dev());
+    let to = fs::metadata(dir).map(|m| m.dev());
+    if moving && matches!((&from, &to), (Ok(a), Ok(b)) if a == b) {
+        return put_in_place(item, true, || doas_move(&item.src, &item.dst));
+    }
+    let temp = part(&item.dst);
+    let clear = || command(&["rm", "-rf", "--one-file-system"], &[&temp]);
+    let copy = |keep: &str| {
+        clear()?;
+        command(&["cp", "-dR", keep, "-T"], &[&item.src, &temp])
+    };
+    // Without ownership what root copies belongs to root, which is right for
+    // a copy. A move keeps the owner where the disk can.
+    let plain = "--preserve=mode,timestamps";
+    let copied = if moving {
+        copy("--preserve=mode,timestamps,ownership").or_else(|_| copy(plain))
+    } else {
+        copy(plain)
+    };
+    let done = copied.and_then(|()| put_in_place(item, true, || doas_move(&temp, &item.dst)));
+    if let Err(e) = done {
+        let _ = clear();
+        return Err(e);
+    }
+    if moving {
+        command(&["sync", "-f"], &[dir])
+            .and_then(|()| command(&["rm", "-rf", "--one-file-system"], &[&item.src]))
+            .map_err(|e| partly(&format!("the original is still there: {e}")))?;
+    }
+    Ok(())
+}
+
+fn as_root(action: Action, item: &Item) -> io::Result<()> {
     match action {
-        Action::Copy => command(
-            // Without ownership: what root copies belongs to root.
-            &[
-                "cp",
-                "-dR",
-                "--preserve=mode,timestamps",
-                "--update=none-fail",
-                "-T",
-            ],
-            &[&item.src, &item.dst],
-        ),
-        Action::Move | Action::Rename => doas_move(&item.src, &item.dst),
+        Action::Copy | Action::Move | Action::Rename => root_transfer(action, item),
         Action::Trash => trash::put(&item.src, true),
         Action::Delete => command(&["rm", "-rf", "--one-file-system"], &[&item.src]),
         Action::Restore => trash::restore(item, true),
@@ -351,6 +540,9 @@ fn refuse(action: Action, item: &Item) -> Option<String> {
             show(&item.src)
         ));
     }
+    if changes_source && mounted_within(&item.src) {
+        return Some(mounted(&item.src).to_string());
+    }
     if matches!(action, Action::Copy | Action::Move) {
         let dir = item.dst.parent().unwrap_or(Path::new("/"));
         let is_dir = item.src.symlink_metadata().is_ok_and(|m| m.is_dir());
@@ -367,8 +559,35 @@ fn refuse(action: Action, item: &Item) -> Option<String> {
     None
 }
 
+/// Where things in the trash go back to: never on top of what is there now,
+/// nor two of them to the same name. `back` holds (in the trash, original).
+pub fn restore_items(back: Vec<(PathBuf, PathBuf)>) -> Vec<Item> {
+    let mut taken = HashSet::new();
+    back.into_iter()
+        .map(|(src, original)| {
+            let mut dst = original;
+            if dst.symlink_metadata().is_ok() || taken.contains(&dst) {
+                if let (Some(d), Some(n)) = (dst.parent(), dst.file_name()) {
+                    dst = files::free_name(d, n, src.is_dir(), &taken);
+                }
+            }
+            taken.insert(dst.clone());
+            Item {
+                src,
+                dst,
+                replace: false,
+            }
+        })
+        .collect()
+}
+
 pub fn run(job: &Job, cancel: &AtomicBool, mut progress: impl FnMut(usize, &Path)) -> Report {
     let mut report = Report::default();
+    // What this job has put somewhere: a second thing of the same name (one
+    // from another program's clipboard, or "A" and "a" on a FAT stick) must
+    // not replace it.
+    let mut written: Vec<PathBuf> = Vec::new();
+    let id = |p: &Path| p.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
     for (i, item) in job.items.iter().enumerate() {
         if check(cancel).is_err() {
             break;
@@ -383,13 +602,20 @@ pub fn run(job: &Job, cancel: &AtomicBool, mut progress: impl FnMut(usize, &Path
             report.errors.push(why);
             continue;
         }
+        // Both are looked at now: two names of one file give one inode.
+        if item.replace
+            && id(&item.dst).is_some_and(|d| written.iter().any(|w| id(w) == Some(d)))
+        {
+            report.errors.push(format!("{}: already exists", show(what)));
+            continue;
+        }
         let result = if job.doas {
             as_root(job.action, item)
         } else {
             native(job.action, item, cancel)
         };
         match result {
-            Ok(()) => {}
+            Ok(()) => written.push(item.dst.clone()),
             Err(e) if e.kind() == ErrorKind::PermissionDenied && !job.doas => {
                 report.denied.push(item.clone())
             }
@@ -479,6 +705,25 @@ mod tests {
         let r = run(&job(Action::Copy, d.join("x"), d.join("y")), &AtomicBool::new(true), |_, _| {});
         assert!(r.errors.is_empty());
         assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
+        remove_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_move_deletes_only_what_it_copied() {
+        let d = scratch("changed");
+        fs::create_dir_all(d.join("from/sub")).unwrap();
+        fs::write(d.join("from/kept"), b"one").unwrap();
+        fs::write(d.join("from/sub/moved"), b"two").unwrap();
+        let mut seen = Vec::new();
+        let go_on = AtomicBool::new(false);
+        copy_into(&d.join("from"), &d.join("to"), &go_on, &mut seen).unwrap();
+        // While the disk was being written, something went on working there.
+        fs::write(d.join("from/kept"), b"one, and more").unwrap();
+        fs::write(d.join("from/sub/late"), b"three").unwrap();
+        assert!(remove_copied(&seen).is_err());
+        assert_eq!(fs::read(d.join("from/kept")).unwrap(), b"one, and more");
+        assert_eq!(fs::read(d.join("from/sub/late")).unwrap(), b"three");
+        assert!(!d.join("from/sub/moved").exists());
         remove_all(&d).unwrap();
     }
 

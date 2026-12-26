@@ -1,0 +1,7 @@
+# The program that empties the trash goes on with the old code until it
+# starts again: stop it. The next login or the next Explorer window starts
+# the new one; until then the trash just waits. Not those of another root:
+# this also runs inside a chroot, which sees every process.
+for p in $(pgrep -f '^([^ ]*/)?kosmos-explorer --trashd$'); do
+	[ ! "/proc/$p/root" -ef / ] || kill "$p" || :
+done

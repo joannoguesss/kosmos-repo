@@ -35,9 +35,10 @@ if [ ! -O "$XDG_RUNTIME_DIR" ]; then
 fi
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
 export LIBSEAT_BACKEND=seatd
-# Menu entries of the program boxes. Removing /opt/box/<name> removes its
-# entry too: nothing of a box is copied outside its folder.
-for d in /opt/box/*/share; do
+# Menu entries of the program boxes (capsules, from now on). Removing
+# /opt/box/<name> removes its entry too: nothing of a box is copied
+# outside its folder.
+for d in /opt/box/*/share /opt/capsule/*/share; do
 	[ -d "$d" ] || continue
 	XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$d"
 	export XDG_DATA_DIRS
