@@ -1,0 +1,10 @@
+# Without PAM it reads /etc/shadow itself, so it is setuid root; it drops
+# that before it draws anything.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D werror=false -D pam=disabled -D gdk-pixbuf=disabled \
+	-D man-pages=enabled -D zsh-completions=false \
+	-D fish-completions=false
+ninja -C build
+DESTDIR="$1" ninja -C build install
+chmod 4755 "$1/usr/bin/swaylock"

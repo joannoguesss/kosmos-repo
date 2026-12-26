@@ -7,6 +7,7 @@ Recipes for `kpm`, the Kosmos package manager. One directory per package:
 | `version` | One line, e.g. `2.23` |
 | `source` | One `url sum` per line (md5 or sha256), or a path inside the recipe (`files/foo.c`). A third word, `keep`, leaves an archive packed |
 | `depends` | Optional, one package name per line |
+| `makedepends` | Optional, the same, for what only the build needs |
 | `build` | `sh -e` script run in the unpacked source; `$1` is DESTDIR |
 | `post-install` | Optional `sh -e` script run in `/` after installing; `$KPM_OLD` is the version it replaces |
 | `keep-old` | Optional, empty: an upgrade keeps the files of the version before (the kernel) |
@@ -66,3 +67,15 @@ libburn, libisoburn, libisofs, libmnl, libnftnl, libnl, libtasn1, lidd,
 lua, make-ca, mtools, nano, ncp, net, nftables, ntp, opendoas, openssh,
 p11-kit, pcre2, pipewire, pixman, qemu, squashfs-tools, usb, which,
 wireplumber, wpa_supplicant, zram.
+
+The desktop (install `kosmos-desktop`, which brings the rest): bright,
+cairo, fcft, font-ibm-vga, fontconfig, foot, freetype, fribidi, fuzzel,
+harfbuzz, json-c, kbar, kosmos-desktop, libdisplay-info, libdrm, libevdev,
+libinput, libpng, libxkbcommon, mesa, pango, seatd, sway, swaybg, swaylock,
+utf8proc, wayland, wlroots, xkeyboard-config.
+
+For the graphics of the ThinkPad L480: i915-firmware.
+
+Only to build the desktop: cmake, hwdata, llvm, mesa-clc, python-mako,
+python-yaml, scdoc, spirv-headers, spirv-llvm-translator, spirv-tools,
+tllist, wayland-protocols.

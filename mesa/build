@@ -1,0 +1,14 @@
+# Intel (iris; crocus before 2014) and AMD (radeonsi), only for Wayland and
+# without LLVM. A machine with any other card draws with the processor:
+# see sway-start.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D mesa-clc=system -D llvm=disabled \
+	-D gallium-drivers=iris,crocus,radeonsi -D vulkan-drivers= \
+	-D platforms=wayland -D glx=disabled -D egl=enabled -D gbm=enabled \
+	-D gles1=disabled -D gles2=enabled -D glvnd=disabled \
+	-D gallium-va=disabled -D valgrind=disabled -D libunwind=disabled \
+	-D lmsensors=disabled -D display-info=disabled -D zstd=enabled \
+	-D spirv-tools=disabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

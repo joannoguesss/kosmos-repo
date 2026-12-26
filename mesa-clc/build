@@ -1,0 +1,12 @@
+# Two programs of Mesa that turn OpenCL C into shaders while Mesa itself
+# is built. They need LLVM; this way Mesa does not.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D mesa-clc=enabled -D install-mesa-clc=true -D llvm=enabled \
+	-D shared-llvm=enabled -D gallium-drivers= -D vulkan-drivers= \
+	-D platforms= -D glx=disabled -D egl=disabled -D gbm=disabled \
+	-D opengl=false -D gles1=disabled -D gles2=disabled \
+	-D valgrind=disabled -D libunwind=disabled
+ninja -C build src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2
+install -Dm755 build/src/compiler/clc/mesa_clc "$1/usr/bin/mesa_clc"
+install -m755 build/src/compiler/spirv/vtn_bindgen2 "$1/usr/bin/"

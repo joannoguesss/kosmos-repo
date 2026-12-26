@@ -1,0 +1,6 @@
+# Without DTD validation there is no need for libxml2.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D documentation=false -D tests=false -D dtd_validation=false
+ninja -C build
+DESTDIR="$1" ninja -C build install

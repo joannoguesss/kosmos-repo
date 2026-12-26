@@ -1,0 +1,8 @@
+# xkbregistry would need libxml2.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D enable-x11=false -D enable-xkbregistry=false \
+	-D enable-wayland=false -D enable-tools=false \
+	-D enable-bash-completion=false
+ninja -C build
+DESTDIR="$1" ninja -C build install

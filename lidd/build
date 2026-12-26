@@ -1,6 +1,13 @@
 cc -std=c99 -O2 -Wall -Wextra -pedantic -o lidd lidd.c
 install -Dm755 lidd "$1/usr/sbin/lidd"
-install -Dm755 caffeinate "$1/usr/bin/caffeinate"
+install -m755 zzz "$1/usr/sbin/zzz"
+install -Dm755 idle "$1/usr/bin/idle"
+install -m755 caffeinate "$1/usr/bin/caffeinate"
+install -Dm644 lidd.conf "$1/etc/lidd.conf"
+install -Dm644 lidd.8 "$1/usr/share/man/man8/lidd.8"
+for l in idle zzz caffeinate; do
+	ln -s lidd.8 "$1/usr/share/man/man8/$l.8"
+done
 install -Dm754 lidd.init "$1/etc/rc.d/init.d/lidd"
 for l in rc3.d/S40lidd rc5.d/S40lidd rc0.d/K20lidd rc6.d/K20lidd; do
 	mkdir -p "$1/etc/rc.d/${l%/*}"

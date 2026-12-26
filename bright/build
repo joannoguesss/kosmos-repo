@@ -1,0 +1,4 @@
+cc -std=c99 -O2 -Wall -Wextra -pedantic -o bright bright.c
+install -Dm755 bright   "$1/usr/bin/bright"
+install -Dm644 bright.1 "$1/usr/share/man/man1/bright.1"
+install -Dm644 90-backlight.rules "$1/usr/lib/udev/rules.d/90-backlight.rules"

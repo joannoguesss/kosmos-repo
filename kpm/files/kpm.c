@@ -12,6 +12,9 @@
  *             a third word "keep" copies an archive too, for the build
  *             script to unpack
  *   depends   optional, one package name per line
+ *   makedepends
+ *             optional, the same, for what only the build needs; it is
+ *             not written down in the package nor in the index
  *   build     sh script run inside the build directory, $1 = DESTDIR
  *   post-install
  *             optional sh script run in / after installing to /;
@@ -324,10 +327,10 @@ static int installed_version(const char *name, char *ver, size_t size)
 	return read_word(pathf(p, "%s/%s/version", db, name), ver, size);
 }
 
-static struct list depends_of(const char *dir)
+static struct list names_in(const char *dir, const char *file)
 {
 	char p[PATH_MAX];
-	struct list l = read_lines(pathf(p, "%s/depends", dir));
+	struct list l = read_lines(pathf(p, "%s/%s", dir, file));
 	size_t i, j = 0;
 
 	for (i = 0; i < l.n; i++) {
@@ -342,6 +345,33 @@ static struct list depends_of(const char *dir)
 	}
 	l.n = j;
 	return l;
+}
+
+static struct list depends_of(const char *dir)
+{
+	return names_in(dir, "depends");
+}
+
+/*
+ * Builds use the tools of the running system, whatever KPM_ROOT says, so
+ * that is where they must be. The tests have no system but their root.
+ */
+static void check_tools(const char *name, const char *rdir)
+{
+#ifdef KPM_TEST
+	const char *sys = db;
+#else
+	const char *sys = "/" NEWDB;
+#endif
+	struct list tools = names_in(rdir, "makedepends");
+	char p[PATH_MAX];
+	size_t i;
+
+	for (i = 0; i < tools.n; i++)
+		if (!exists(pathf(p, "%s/%s", sys, tools.v[i])))
+			die("%s: needs %s to build: kpm install it first",
+			    name, tools.v[i]);
+	free_list(&tools);
 }
 
 static int is_archive(const char *f)
@@ -556,6 +586,7 @@ static void build(const char *name)
 	pathf(script, "%s/build", rdir);
 	if (!exists(script))
 		die("%s: recipe has no build script", name);
+	check_tools(name, rdir);
 
 	msg("%s %s: building", name, ver);
 	pathf(work, "%s/build/%s", cache, name);
@@ -1902,12 +1933,26 @@ static void install_index(const char *name)
 	free(want);
 }
 
+/* What a list of the recipe in rdir asks for, if it is not there yet. */
+static void install_needed(const char *rdir, const char *file, int depth,
+			   int local)
+{
+	struct list l = names_in(rdir, file);
+	size_t i;
+
+	for (i = 0; i < l.n; i++) {
+		if (!lookup(l.v[i]))
+			install_source(l.v[i], depth + 1, 0, local);
+		else if (!is_installed(l.v[i]))
+			install_index(l.v[i]);
+	}
+	free_list(&l);
+}
+
 static void install_source(const char *name, int depth, int force, int local)
 {
 	char ver[256], old[256], p[PATH_MAX], file[PATH_MAX];
 	struct pkgs in = { NULL, 0 };
-	struct list deps;
-	size_t i;
 
 	if (depth > MAX_DEPTH)
 		die("%s: dependency loop", name);
@@ -1915,18 +1960,14 @@ static void install_source(const char *name, int depth, int force, int local)
 	if (!force && installed_version(name, old, sizeof(old)) &&
 	    strcmp(old, ver) == 0)
 		return;
-	deps = depends_of(pathf(p, "%s/%s", repo, name));
-	for (i = 0; i < deps.n; i++) {
-		if (!lookup(deps.v[i]))
-			install_source(deps.v[i], depth + 1, 0, local);
-		else if (!is_installed(deps.v[i]))
-			install_index(deps.v[i]);
-	}
-	free_list(&deps);
+	pathf(p, "%s/%s", repo, name);
+	install_needed(p, "depends", depth, local);
 
 	pkg_path(file, name, ver);
-	if (!exists(file))
+	if (!exists(file)) {
+		install_needed(p, "makedepends", depth, local);
 		build(name);
+	}
 	add_pkg(&in, name, ver, file, NULL, local);
 	change(&in, NULL, NULL, 0);
 }

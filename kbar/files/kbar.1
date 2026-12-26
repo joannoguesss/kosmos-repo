@@ -1,0 +1,20 @@
+.TH KBAR 1 "December 2026" "Kosmos Linux" "User Commands"
+.SH NAME
+kbar \- network, volume, battery and time for the Sway bar
+.SH SYNOPSIS
+.B status_command kbar
+.SH DESCRIPTION
+Writes what
+.B swaybar
+shows, in its protocol. It wakes up when the minute changes, when the
+kernel tells of the network or of the charger, and with
+.BR SIGUSR1 ,
+which the volume keys send.
+.PP
+The battery has a
+.B +
+when it is not running down. It turns yellow at 15%, and at 7%
+.B swaynag
+says so over the windows.
+.SH AUTHOR
+Joan, for Kosmos Linux.

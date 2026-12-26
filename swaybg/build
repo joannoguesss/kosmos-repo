@@ -1,0 +1,5 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D werror=false -D gdk-pixbuf=disabled -D man-pages=enabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

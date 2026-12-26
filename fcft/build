@@ -1,0 +1,6 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D docs=enabled -D svg-backend=nanosvg -D grapheme-shaping=enabled \
+	-D run-shaping=enabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

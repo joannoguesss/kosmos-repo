@@ -1,0 +1,31 @@
+#!/bin/sh
+# zzz - lock the screen, if there is one, and suspend.
+#
+# Usage: zzz       lock and suspend now
+#        zzz -n    lock, but only say that it would suspend
+#
+# lidd runs it; by hand it is "doas zzz". Every Wayland session is locked
+# by its own user, never by root. swaylock -f returns when the compositor
+# has confirmed the lock. If that fails or takes over 3 seconds the
+# machine is suspended anyway: better than a laptop running in a bag.
+
+[ "$(id -u)" = 0 ] || { echo "zzz: must run as root" >&2; exit 1; }
+say() { logger -t zzz -s -- "$*"; }
+
+for s in /run/user/*/wayland-*; do
+	[ -S "$s" ] && [ -x /usr/bin/swaylock ] || continue
+	dir=${s%/*} user=$(stat -c %U "$s")
+	pgrep -u "$user" -x swaylock > /dev/null && continue
+	timeout 3 su -s /bin/sh "$user" -c "cd; exec env -i PATH=/usr/bin \
+		HOME=\"\$HOME\" XDG_RUNTIME_DIR='$dir' WAYLAND_DISPLAY='${s##*/}' \
+		swaylock -f" > /dev/null 2>&1 < /dev/null ||
+		say "could not lock $s"
+done
+
+if [ "${1-}" = -n ]; then
+	say "would suspend"
+	exit 0
+fi
+sync
+# This write comes back when the machine is awake again.
+echo mem > /sys/power/state

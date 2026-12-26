@@ -1,14 +1,14 @@
 #!/bin/sh
-# Kosmos: start/stop lidd (suspend when the lid is closed)
+# Kosmos: start/stop lidd (suspend on a closed lid or without use)
 . /lib/lsb/init-functions
 case "$1" in
   start)
-    log_info_msg "Starting lid watcher..."
+    log_info_msg "Starting lid and idle watcher..."
     start_daemon /usr/sbin/lidd
     evaluate_retval
     ;;
   stop)
-    log_info_msg "Stopping lid watcher..."
+    log_info_msg "Stopping lid and idle watcher..."
     killproc -p /run/lidd.pid /usr/sbin/lidd
     evaluate_retval
     ;;

@@ -1,0 +1,47 @@
+.TH LIDD 8 "December 2026" "Kosmos Linux" "System Administration"
+.SH NAME
+lidd, zzz, idle, caffeinate \- suspend the computer, or keep it awake
+.SH SYNOPSIS
+.B idle
+.RI [ minutes " | " off ]
+.br
+.B zzz
+.br
+.B caffeinate
+.RI [ command ]
+.br
+.B lidd
+.RB [ \-f "] [" \-n ]
+.SH DESCRIPTION
+.B lidd
+runs from boot and suspends the computer when the lid is closed, or when
+nobody has used it for some minutes. A key, the mouse, the touchpad and
+any sound playing or being recorded count as use. A build, a download or
+an SSH session do not: run them under
+.BR caffeinate .
+It never turns the computer off.
+.TP
+.B idle
+Shows the minutes, or changes them at once. 10 at first;
+.B off
+is never. A closed lid suspends all the same.
+.TP
+.B zzz
+Suspends now. Any Sway session is locked before.
+.TP
+.B caffeinate
+Neither the lid nor the minutes suspend the computer until Ctrl+C, or
+while
+.I command
+runs.
+.SH OPTIONS
+.TP
+.B \-f
+Stay in the foreground.
+.TP
+.B \-n
+Only log what it would do.
+.SH FILES
+.I /etc/lidd.conf
+.SH AUTHOR
+Joan, for Kosmos Linux.

@@ -123,6 +123,17 @@ after the sum copies an archive there without unpacking it.
 .B depends
 Optional. One package name per line.
 .TP
+.B makedepends
+Optional, the same, for packages that only the build needs, such as a
+compiler. Installing a package that comes ready made does not bring
+them.
+.B kpm install
+installs them before building and leaves them there;
+.B kpm build
+only says which one is missing. They must be on the running system, even
+with
+.BR KPM_ROOT .
+.TP
 .B build
 An
 .BR sh (1)

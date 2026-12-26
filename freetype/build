@@ -1,0 +1,7 @@
+# Without harfbuzz, which needs this one.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D harfbuzz=disabled -D brotli=disabled -D bzip2=enabled \
+	-D png=enabled -D zlib=system
+ninja -C build
+DESTDIR="$1" ninja -C build install

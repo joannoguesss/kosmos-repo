@@ -1,0 +1,8 @@
+wayland
+libdrm
+mesa
+pixman
+libxkbcommon
+libinput
+seatd
+libdisplay-info

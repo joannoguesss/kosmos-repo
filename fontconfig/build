@@ -1,0 +1,7 @@
+# The font of Kosmos is made of pixels: bitmap-conf=yes lets it through.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D doc=disabled -D nls=disabled -D tests=disabled \
+	-D cache-build=disabled -D xml-backend=expat -D bitmap-conf=yes
+ninja -C build
+DESTDIR="$1" ninja -C build install

@@ -1,0 +1,13 @@
+# seatd opens the screen and the input devices for the group seat.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D werror=false -D libseat-logind=disabled \
+	-D libseat-seatd=enabled -D libseat-builtin=disabled \
+	-D server=enabled -D man-pages=enabled
+ninja -C build
+DESTDIR="$1" ninja -C build install
+install -Dm754 seatd.init "$1/etc/rc.d/init.d/seatd"
+for l in rc3.d/S28seatd rc5.d/S28seatd rc0.d/K30seatd rc6.d/K30seatd; do
+	mkdir -p "$1/etc/rc.d/${l%/*}"
+	ln -sf ../init.d/seatd "$1/etc/rc.d/$l"
+done

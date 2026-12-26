@@ -1,0 +1,9 @@
+# The commands of PATH come after the programs, in alphabetical order too.
+patch -Np1 -i sort-commands.patch
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D enable-cairo=disabled -D png-backend=libpng \
+	-D svg-backend=nanosvg
+ninja -C build
+DESTDIR="$1" ninja -C build install
+rm -r "$1/etc"

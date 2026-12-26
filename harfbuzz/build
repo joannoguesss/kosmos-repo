@@ -1,0 +1,10 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D glib=enabled -D freetype=enabled -D gobject=disabled \
+	-D cairo=disabled -D chafa=disabled -D png=disabled \
+	-D zlib=disabled -D icu=disabled -D introspection=disabled \
+	-D docs=disabled -D tests=disabled -D utilities=disabled \
+	-D raster=disabled -D vector=disabled -D gpu=disabled \
+	-D gpu_demo=disabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

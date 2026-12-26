@@ -1,0 +1,36 @@
+#!/bin/sh
+# idle - how long the computer waits, unused, before it suspends.
+#
+# Usage: idle            show it
+#        idle minutes    change it, from 1 to 1440
+#        idle off        never suspend for lack of use
+#
+# lidd sees the change by itself.
+conf=/etc/lidd.conf
+
+case ${1-} in
+"")
+	n=$(sed -n 's/^idle=\([0-9]*\).*/\1/p' $conf 2>/dev/null | tail -n 1)
+	if [ "${n:-0}" -gt 0 ]; then
+		echo "suspends after $n min without use"
+	else
+		echo "does not suspend for lack of use"
+	fi
+	exit
+	;;
+off) n=0 ;;
+*[!0-9]*|?????*) n= ;;
+*) n=$1 ;;
+esac
+if [ $# != 1 ] || [ -z "$n" ] || [ "$n" -gt 1440 ] ||
+   { [ "$n" -eq 0 ] && [ "$1" != off ]; }; then
+	echo "usage: idle [minutes | off]    (1 to 1440)" >&2
+	exit 1
+fi
+[ "$(id -u)" = 0 ] || { echo "idle: must run as root" >&2; exit 1; }
+cat > $conf.tmp <<EOF
+# Read by lidd(8), written by idle(8). Suspend after this many minutes
+# without use; 0 is never.
+idle=$n
+EOF
+mv $conf.tmp $conf

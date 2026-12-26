@@ -1,0 +1,57 @@
+#!/bin/bash
+# sway-start - start the graphical session of this user.
+#
+# Usage: sway-start       start it now
+#        sway-start -w    count to three first; fails if C is pressed
+#
+# The last line of ~/.bash_profile, after pipewire-start:
+#
+#   if [ "$(tty)" = /dev/tty1 ] && sway-start -w; then exec sway-start; fi
+#
+# With exec, closing or losing Sway goes back to "login:", never to an
+# open shell. The other consoles stay as they are.
+
+if [ "${1-}" = -w ]; then
+	printf 'Entering Sway (C: stay in the console)'
+	for i in 1 2 3; do
+		printf ' %s' $i
+		end=$((SECONDS + 1))
+		while [ $SECONDS -lt $end ]; do
+			read -rsn 1 -t 1 key || continue
+			case $key in
+			c|C) echo; exit 1 ;;
+			esac
+		done
+	done
+	echo
+	exit 0
+fi
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ ! -O "$XDG_RUNTIME_DIR" ]; then
+	echo "sway-start: $XDG_RUNTIME_DIR is missing or not yours" >&2
+	sleep 3
+	exit 1
+fi
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=sway
+export LIBSEAT_BACKEND=seatd
+# Menu entries of the program boxes. Removing /opt/box/<name> removes its
+# entry too: nothing of a box is copied outside its folder.
+for d in /opt/box/*/share; do
+	[ -d "$d" ] || continue
+	XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$d"
+	export XDG_DATA_DIRS
+done
+# Accents with the dead keys.
+export XCOMPOSEFILE="${XCOMPOSEFILE:-/usr/share/kosmos/Compose}"
+
+# Mesa has only the Intel and AMD drivers. On any other screen (a virtual
+# machine, say) the processor draws.
+export WLR_RENDERER=pixman
+for d in /sys/class/drm/card[0-9]/device/driver; do
+	case $(readlink "$d") in
+	*/i915|*/xe|*/amdgpu) unset WLR_RENDERER ;;
+	esac
+done
+
+exec sway > "$XDG_RUNTIME_DIR/sway.log" 2>&1

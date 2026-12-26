@@ -1,0 +1,10 @@
+# The desktop of Kosmos: how the session starts, and everything it needs
+# in "depends". Minimal is Kosmos without this package.
+install -Dm755 sway-start "$1/usr/bin/sway-start"
+install -Dm644 wallpaper.png    "$1/usr/share/kosmos/wallpaper.png"
+install -Dm644 Compose          "$1/usr/share/kosmos/Compose"
+install -Dm644 sway.config      "$1/etc/sway/config"
+install -Dm644 foot.ini         "$1/etc/xdg/foot/foot.ini"
+install -Dm644 fuzzel.ini       "$1/etc/xdg/fuzzel/fuzzel.ini"
+install -Dm644 swaylock.config  "$1/etc/swaylock/config"
+install -Dm644 swaynag.config   "$1/etc/swaynag/config"

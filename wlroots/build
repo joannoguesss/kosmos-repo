@@ -1,0 +1,8 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D werror=false -D xwayland=disabled -D xcb-errors=disabled \
+	-D examples=false -D renderers=gles2 -D backends=drm,libinput \
+	-D allocators=gbm,udmabuf -D session=enabled \
+	-D color-management=disabled -D libliftoff=disabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

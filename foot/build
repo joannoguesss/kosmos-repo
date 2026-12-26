@@ -1,0 +1,9 @@
+# ncurses already has the terminfo entry.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D docs=enabled -D themes=false -D ime=false -D tests=false \
+	-D terminfo=disabled -D grapheme-clustering=enabled \
+	-D utmp-backend=none
+ninja -C build
+DESTDIR="$1" ninja -C build install
+rm -r "$1/etc"

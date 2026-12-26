@@ -1,0 +1,10 @@
+# Firmware for the graphics of the ThinkPad L480 (Intel UHD 620). With
+# it the display controller sleeps when nothing moves on the screen.
+# The driver asks for it before the root file system is there, so GRUB
+# hands it to the kernel in /boot/i915.img, next to ucode.img.
+d=lib/firmware/i915
+mkdir -p $d "$1/boot"
+cp kbl_dmc_ver1_04.bin $d
+find lib | LC_ALL=C sort |
+	cpio -o -H newc -R 0:0 --reproducible --quiet > "$1/boot/i915.img"
+install -Dm644 LICENSE.i915 "$1/usr/share/licenses/i915-firmware/LICENSE.i915"

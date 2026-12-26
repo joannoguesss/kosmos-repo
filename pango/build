@@ -1,0 +1,7 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D introspection=disabled -D build-testsuite=false \
+	-D build-examples=false -D libthai=disabled -D xft=disabled \
+	-D fontconfig=enabled -D freetype=enabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

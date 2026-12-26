@@ -1,0 +1,9 @@
+# No X11.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D fontconfig=enabled -D freetype=enabled -D png=enabled \
+	-D zlib=enabled -D glib=enabled -D tee=disabled -D xcb=disabled \
+	-D xlib=disabled -D tests=disabled -D lzo=disabled \
+	-D spectre=disabled -D symbol-lookup=disabled
+ninja -C build
+DESTDIR="$1" ninja -C build install

@@ -1,0 +1,5 @@
+# Its own copies of curl and the rest: nothing else in Kosmos needs them.
+./bootstrap --prefix=/usr --parallel="$(nproc)" -- \
+	-D CMAKE_USE_OPENSSL=OFF -D BUILD_CursesDialog=OFF -D BUILD_TESTING=OFF
+make
+make DESTDIR="$1" install

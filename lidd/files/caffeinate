@@ -5,7 +5,7 @@
 #        caffeinate command    stay awake while command runs
 #
 # It holds a shared lock on /run/lidd.lock; lidd does not suspend
-# while anyone holds it. Manual poweroff/suspend still work.
+# while anyone holds it. "doas zzz" and poweroff still work.
 
 LOCK=/run/lidd.lock
 

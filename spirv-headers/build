@@ -1,0 +1,4 @@
+cmake -G Ninja -B build -D CMAKE_BUILD_TYPE=Release \
+	-D CMAKE_INSTALL_PREFIX=/usr -D CMAKE_INSTALL_LIBDIR=lib
+ninja -C build
+DESTDIR="$1" ninja -C build install

@@ -1,0 +1,2 @@
+# Who is in this group may start a graphical session.
+getent group seat > /dev/null || groupadd -r seat

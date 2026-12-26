@@ -1,0 +1,5 @@
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D docs=false -D tests=false -D bin=false
+ninja -C build
+DESTDIR="$1" ninja -C build install

@@ -1,3 +1,7 @@
 files/lidd.c
+files/lidd.8
+files/lidd.conf
+files/zzz
+files/idle
 files/caffeinate
 files/lidd.init

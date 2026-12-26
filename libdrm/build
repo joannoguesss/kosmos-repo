@@ -1,0 +1,9 @@
+# Mesa's Intel driver does not use libdrm_intel, which wants libpciaccess.
+meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
+	--wrap-mode=nofallback \
+	-D intel=disabled -D radeon=enabled -D amdgpu=enabled \
+	-D nouveau=disabled -D vmwgfx=disabled -D valgrind=disabled \
+	-D cairo-tests=disabled -D man-pages=disabled -D tests=false \
+	-D udev=false
+ninja -C build
+DESTDIR="$1" ninja -C build install

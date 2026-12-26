@@ -1,0 +1,18 @@
+# IBM VGA 8x16, and the same at double size, from The Ultimate Oldschool
+# PC Font Pack by VileR (int10h.org), CC BY-SA 4.0. Not modified.
+python3 -m zipfile -e oldschool_pc_font_pack_v2.2_linux.zip pack
+for f in 8x16 8x16-2x; do
+	install -Dm644 "pack/otb - Bm (linux bitmap)/BmPlus_IBM_VGA_$f.otb" \
+		"$1/usr/share/fonts/ibm-vga/BmPlus_IBM_VGA_$f.otb"
+done
+install -Dm644 pack/LICENSE.TXT "$1/usr/share/licenses/font-ibm-vga/LICENSE.TXT"
+cat > "$1/usr/share/licenses/font-ibm-vga/CREDITS" <<- 'EOF'
+	The Ultimate Oldschool PC Font Pack v2.2, (c) 2016-2020 VileR
+	https://int10h.org/oldschool-pc-fonts/
+	Creative Commons Attribution-ShareAlike 4.0 International
+EOF
+install -Dm644 45-kosmos-font.conf \
+	"$1/usr/share/fontconfig/conf.avail/45-kosmos-font.conf"
+mkdir -p "$1/etc/fonts/conf.d"
+ln -s ../../../usr/share/fontconfig/conf.avail/45-kosmos-font.conf \
+	"$1/etc/fonts/conf.d/45-kosmos-font.conf"
