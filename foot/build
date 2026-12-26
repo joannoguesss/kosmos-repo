@@ -7,3 +7,6 @@ meson setup build --prefix=/usr --sysconfdir=/etc --buildtype=release \
 ninja -C build
 DESTDIR="$1" ninja -C build install
 rm -r "$1/etc"
+# Of no use in the launcher: it opens foot itself.
+rm "$1"/usr/share/applications/foot-server.desktop \
+	"$1"/usr/share/applications/footclient.desktop
