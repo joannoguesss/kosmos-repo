@@ -470,6 +470,31 @@ pub fn doas_move(src: &Path, dst: &Path) -> io::Result<()> {
     command(&["mv", "--update=none-fail", "-T"], &[src, dst])
 }
 
+/// Everything under a path as it can be seen without root, with sizes and
+/// times: two of these differ if something was changed in between.
+fn snapshot(path: &Path) -> Vec<(PathBuf, u64, [i64; 4])> {
+    fn look(path: &Path, out: &mut Vec<(PathBuf, u64, [i64; 4])>) {
+        let Ok(m) = fs::symlink_metadata(path) else {
+            return;
+        };
+        let times = [m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()];
+        out.push((path.to_path_buf(), m.len(), times));
+        if !m.is_dir() {
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(path) {
+            let mut inside: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            inside.sort();
+            for p in inside {
+                look(&p, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    look(path, &mut out);
+    out
+}
+
 /// Copy or move as root. A copy gets its name once it is complete, and a
 /// move to another disk deletes the original only after that.
 fn root_transfer(action: Action, item: &Item) -> io::Result<()> {
@@ -484,6 +509,8 @@ fn root_transfer(action: Action, item: &Item) -> io::Result<()> {
         return put_in_place(item, true, || doas_move(&item.src, &item.dst));
     }
     let temp = part(&item.dst);
+    // How the original is before the copy, to know it is still the same.
+    let before = if moving { snapshot(&item.src) } else { Vec::new() };
     let clear = || command(&["rm", "-rf", "--one-file-system"], &[&temp]);
     let copy = |keep: &str| {
         clear()?;
@@ -503,9 +530,13 @@ fn root_transfer(action: Action, item: &Item) -> io::Result<()> {
         return Err(e);
     }
     if moving {
-        command(&["sync", "-f"], &[dir])
-            .and_then(|()| command(&["rm", "-rf", "--one-file-system"], &[&item.src]))
-            .map_err(|e| partly(&format!("the original is still there: {e}")))?;
+        let kept = |e: io::Error| partly(&format!("the original is still there: {e}"));
+        command(&["sync", "-f"], &[dir]).map_err(kept)?;
+        // Looked at last: the sync to a slow stick can take minutes.
+        if snapshot(&item.src) != before {
+            return Err(partly("the original stays: it changed meanwhile"));
+        }
+        command(&["rm", "-rf", "--one-file-system"], &[&item.src]).map_err(kept)?;
     }
     Ok(())
 }
@@ -724,6 +755,24 @@ mod tests {
         assert_eq!(fs::read(d.join("from/kept")).unwrap(), b"one, and more");
         assert_eq!(fs::read(d.join("from/sub/late")).unwrap(), b"three");
         assert!(!d.join("from/sub/moved").exists());
+        remove_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_snapshot_shows_what_changed() {
+        let d = scratch("snapshot");
+        fs::create_dir_all(d.join("sub")).unwrap();
+        fs::write(d.join("sub/f"), b"one").unwrap();
+        let before = snapshot(&d);
+        assert_eq!(snapshot(&d), before);
+        // Reading, which the copy does, is no change.
+        fs::read(d.join("sub/f")).unwrap();
+        assert_eq!(snapshot(&d), before);
+        fs::write(d.join("sub/f"), b"one, and more").unwrap();
+        assert_ne!(snapshot(&d), before);
+        let again = snapshot(&d);
+        fs::write(d.join("sub/late"), b"two").unwrap();
+        assert_ne!(snapshot(&d), again);
         remove_all(&d).unwrap();
     }
 

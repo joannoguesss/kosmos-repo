@@ -1,0 +1,57 @@
+#!/bin/sh
+# kosmos-mkinitrd - make the initramfs of an encrypted Kosmos.
+#
+# Usage: kosmos-mkinitrd [output]   (default /boot/initrd-crypt.img)
+#
+# It holds kinit-crypt, cryptsetup with its libraries and the console
+# keymap. Modules named in /etc/kosmos/initrd-modules, in load order, are
+# added for kernels that lack a driver built in.
+set -e
+
+OUT=${1:-/boot/initrd-crypt.img}
+KINIT=${KINIT:-/usr/lib/kosmos/kinit-crypt}
+CRYPTSETUP=$(command -v cryptsetup)
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
+put() { # copy a file to the same place in the image
+	mkdir -p "$dir$(dirname "$1")"
+	cp -L "$1" "$dir$1"
+}
+
+install -m755 "$KINIT" "$dir/init"
+mkdir -p "$dir/sbin" "$dir/etc" "$dir/modules"
+cp -L "$CRYPTSETUP" "$dir/sbin/cryptsetup"
+for lib in $(ldd "$CRYPTSETUP" | grep -o '/[^ ]*'); do
+	put "$lib"
+done
+# glibc loads this one by hand when a thread of cryptsetup ends.
+for lib in /usr/lib/libgcc_s.so.1 /usr/lib/*-linux-gnu/libgcc_s.so.1; do
+	[ -f "$lib" ] && put "$lib"
+done
+
+map=
+[ -f /etc/sysconfig/console ] &&
+	map=$(. /etc/sysconfig/console && echo "$KEYMAP")
+if [ -n "$map" ]; then
+	loadkeys --bkeymap "$map" > "$dir/etc/keymap.bin"
+fi
+
+: > "$dir/modules/list"
+if [ -f /etc/kosmos/initrd-modules ]; then
+	ver=${KVER:-$(uname -r)}
+	while read -r name; do
+		file=$(find "/usr/lib/modules/$ver" /lib/modules/"$ver" \
+			-name "$name.ko*" 2>/dev/null | head -n 1)
+		[ -n "$file" ] || continue # built into the kernel
+		case $file in
+		*.xz)  xz -dc "$file" > "$dir/modules/$name.ko" ;;
+		*.zst) zstd -dcq "$file" > "$dir/modules/$name.ko" ;;
+		*)     cp "$file" "$dir/modules/$name.ko" ;;
+		esac
+		echo "$name.ko" >> "$dir/modules/list"
+	done < /etc/kosmos/initrd-modules
+fi
+
+(cd "$dir" && find . | cpio -o -H newc --quiet) | zstd -19 -q > "$OUT.new"
+mv "$OUT.new" "$OUT"

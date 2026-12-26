@@ -76,6 +76,35 @@ Print the installed packages and their versions.
 .B build
 Download the sources, check their sums, run the build script, remove
 debugging symbols and pack the result in the cache. Does not install.
+.SH CAPSULES
+A capsule is a program sealed in
+.I /opt/capsule/name
+with its own libraries, run with
+.BR capsule .
+The same commands handle it.
+.PP
+.B kpm install
+.I name
+builds it, if there is no package of that name.
+.B kpm update
+brings the capsules up to date after the system, and
+.B kpm check
+says which would change. A new version is built beside the one in use and
+swapped with it whole, so a program that is open goes on working until it
+is closed. The version before is kept, and
+.B kpm back
+returns to it if the last update changed it. What the program keeps in
+.I data/
+is never touched.
+.B kpm remove
+.I name
+deletes the whole folder, data included;
+.B rm \-r
+does the same, as nothing about a capsule is written anywhere else.
+.PP
+The index of the capsules is signed with the same key as the one of the
+system, and comes from a release of its own, so a capsule can be updated
+without a new Kosmos. If it cannot be had, the capsules are left as they are.
 .SH FILES UNDER /etc
 A file under
 .I /etc
@@ -193,7 +222,8 @@ The database lives in
 .IR $KPM_ROOT/var/db/kosmos/installed .
 .TP
 .B KPM_URL
-Where the releases are.
+Where the releases are: a URL, or the full path of a directory laid out
+the same way, as on the install medium. Signatures are checked alike.
 .TP
 .B KPM_KEYS
 The public keys:
@@ -209,6 +239,18 @@ What is known of each installed package.
 .TP
 .I /var/db/kosmos/back/
 What the last update replaced.
+.TP
+.I /var/db/kosmos/update
+The number of the last update that changed something.
+.TP
+.I /opt/capsule/<name>/
+A capsule:
+.I current/
+is the one in use,
+.I old/
+the one before,
+.I data/
+what belongs to the user.
 .TP
 .I /var/db/kosmos/txn/
 The change being made. If it is there and no

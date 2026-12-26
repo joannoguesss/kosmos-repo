@@ -1,0 +1,5 @@
+# Which wifi channels and powers each country allows.
+d="$1/usr/lib/firmware"
+mkdir -p "$d" "$1/usr/share/licenses/wireless-regdb"
+cp regulatory.db regulatory.db.p7s "$d/"
+cp LICENSE "$1/usr/share/licenses/wireless-regdb/"

@@ -1,0 +1,4 @@
+# What an encrypted Kosmos needs to start.
+gcc -O2 -Wall -static -s -o kinit-crypt kinit-crypt.c
+install -Dm755 kinit-crypt "$1/usr/lib/kosmos/kinit-crypt"
+install -Dm755 kosmos-mkinitrd "$1/usr/sbin/kosmos-mkinitrd"

@@ -1,0 +1,5 @@
+cc -O2 -Wall -Wextra -o capsule capsule.c
+install -Dm4755 capsule "$1/usr/bin/capsule"
+# The name it had at first.
+ln -s capsule "$1/usr/bin/box"
+install -Dm755 mkcapsule.sh "$1/usr/lib/capsule/mkcapsule.sh"

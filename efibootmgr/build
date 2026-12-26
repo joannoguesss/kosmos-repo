@@ -1,0 +1,2 @@
+make EFIDIR=kosmos EFI_LOADER=grubx64.efi
+make DESTDIR="$1" install EFIDIR=kosmos

@@ -16,8 +16,18 @@
 #       Once: the main and the reserve key, each under its password, and
 #       their public halves. key and reserve.pub go in the kpm recipe; the
 #       .pem files must never leave dir but to a safe place.
+#   sh mkrelease capsules defs serial out [old-capsules]
+#       Pack the capsule definitions in defs (one folder each) and their
+#       index in out. With an earlier index, a capsule of the same version
+#       is left as it was: change a definition, change its version.
+#       serial must be higher than any before.
 #   sh mkrelease sign dir out
-#       Sign the index with the main key of dir. Asks for its password.
+#       Sign the indexes in out with the main key of dir. Asks for its
+#       password.
+#
+# The files of "capsules" go in a release with the tag "capsules", marked as a
+# pre-release: it must never be the latest one, which is where kpm looks
+# for the system.
 #
 # dir/var/cache/kosmos/src may hold sources beforehand.
 set -e
@@ -123,6 +133,29 @@ index)
 	echo "-> $out: Kosmos $ver, $(ls "$out" | grep -c zst) packages," \
 		"$(du -sm "$out" | cut -f1) MB"
 	;;
+capsules)
+	[ $# -ge 4 ] || die "usage: mkrelease capsules defs serial out [old-capsules]"
+	defs=$2 serial=$3 out=$4 old=${5-}
+	mkdir -p "$out"
+	echo "capsules $serial $(date -u +%Y-%m-%d)" > "$out/capsules.new"
+	for d in "$defs"/*/version; do
+		d=${d%/version} n=${d%/version}
+		n=${n##*/}
+		v=$(cat "$d/version")
+		need=$(cat "$d/need")
+		if [ -n "$old" ] && l=$(grep "^$n $v " "$old"); then
+			echo "$l" >> "$out/capsules.new"
+			continue
+		fi
+		f=$n-$v.tar.zst
+		tar --owner=0 --group=0 --numeric-owner --sort=name \
+			-I 'zstd -q -19' -cf "$out/$f" -C "$d" .
+		echo "$n $v $(sha256sum < "$out/$f" | cut -d' ' -f1)" \
+			"$(stat -c %s "$out/$f") $need" >> "$out/capsules.new"
+	done
+	mv "$out/capsules.new" "$out/capsules"
+	echo "-> $out: $(($(wc -l < "$out/capsules") - 1)) capsules"
+	;;
 keys)
 	[ $# = 2 ] || die "usage: mkrelease keys dir"
 	[ ! -e "$2" ] || die "$2 is there already"
@@ -148,9 +181,13 @@ keys)
 	;;
 sign)
 	[ $# = 3 ] || die "usage: mkrelease sign dir out"
-	openssl pkeyutl -sign -inkey "$2/main.pem" -rawin -in "$3/index" \
-		-out "$3/index.sig"
-	cp "$2/key" "$2/key.sig" "$3/"
+	[ -f "$3/index" ] || [ -f "$3/capsules" ] || die "$3: nothing to sign"
+	for f in index capsules; do
+		[ ! -f "$3/$f" ] ||
+			openssl pkeyutl -sign -inkey "$2/main.pem" -rawin \
+				-in "$3/$f" -out "$3/$f.sig"
+	done
+	[ ! -f "$3/index" ] || cp "$2/key" "$2/key.sig" "$3/"
 	;;
 *)
 	sed -n '2,/^set/s/^# \{0,1\}//p' "$0" >&2

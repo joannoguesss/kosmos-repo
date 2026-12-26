@@ -1,4 +1,4 @@
-# The Kosmos kernel for the ThinkPad L480. Every version has its own
+# The Kosmos kernel for any 64-bit PC. Every version has its own
 # file names. /boot/vmlinuz-kosmos, which GRUB boots, is a link to this
 # one; kpm keeps the files of the version before (see keep-old) and
 # post-install points vmlinuz-kosmos-old at it, GRUB's "previous kernel".

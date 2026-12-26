@@ -1,0 +1,17 @@
+# Sound firmware and topologies of Intel laptops with digital microphones.
+d="$1/usr/lib/firmware/intel"
+mkdir -p "$d"
+cp -a sof sof-ipc4 sof-ipc4-lib sof-ipc4-tplg sof-ace-tplg sof-tplg "$d/"
+# Compressed, and each link renamed after its compressed target.
+# Debug dictionaries, only for who develops the firmware.
+find "$d" -name '*.ldc' -delete
+find "$d" -type f -exec zstd -q --rm {} +
+find "$d" -type l | while read -r l; do
+	t=$(readlink "$l")
+	# A link to a directory keeps its name.
+	[ -d "$l" ] && continue
+	ln -s "$t.zst" "$l.zst"
+	rm "$l"
+done
+mkdir -p "$1/usr/share/licenses/sof-firmware"
+cp LICENCE.* Notice.* "$1/usr/share/licenses/sof-firmware/"

@@ -1,0 +1,37 @@
+.TH GRAVITY 1 "December 2026" "Kosmos Linux" "User Commands"
+.SH NAME
+gravity \- Gravity, a small monitor of processor, memory and processes
+.SH SYNOPSIS
+.B gravity
+.RB [ \-d
+.IR seconds ]
+.SH DESCRIPTION
+Shows the load of the processor and of each of its cores, the memory in
+use with its history and the swap, and the list of processes. It works
+in
+.BR foot (1)
+and in the Linux console, and needs 40 columns by 12 lines. The logo
+appears from 80 by 20.
+.TP
+.BI \-d " seconds"
+Time between refreshes, from 0.2 to 60. The default is 2.
+.PP
+Memory in use is what a new program could not get (MemTotal minus
+MemAvailable). Sizes are shown in MB, or in GB from 1024 MB. The CPU
+column of a process counts one core as 100.
+.SH KEYS
+.TP
+.B Up, Down, Page Up, Page Down, Home, End
+Move the cursor along the list.
+.TP
+.BR c ", " m
+Sort by processor or by memory.
+.TP
+.B k
+Ask the process under the cursor to end (SIGTERM), after confirming with
+.BR y .
+.TP
+.B q
+Quit. So does Ctrl+C.
+.SH AUTHOR
+Joan, for Kosmos Linux.

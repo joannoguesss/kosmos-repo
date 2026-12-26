@@ -1,0 +1,3 @@
+# Never run its tests: they write to the firmware.
+make ENABLE_DOCS=0
+make DESTDIR="$1" install ENABLE_DOCS=0 LIBDIR=/usr/lib

@@ -66,9 +66,9 @@ fn sidebar(c: &mut Canvas, app: &App, target: Option<&Hit>) {
         let (picture, color, label) = match side {
             Side::Home => (&HOME, BLUE, "Home".to_string()),
             Side::Trash if app.trash_count > 0 => {
-                (&TRASH, WHITE, format!("Trash {}", app.trash_count))
+                (&TRASH, WHITE, format!("Blackhole {}", app.trash_count))
             }
-            Side::Trash => (&TRASH, DIM, "Trash".to_string()),
+            Side::Trash => (&TRASH, DIM, "Blackhole".to_string()),
             Side::Drive(n) => {
                 let d = &app.drives[n];
                 let color = if d.mount.is_some() { WHITE } else { DIM };
@@ -177,7 +177,7 @@ fn list(c: &mut Canvas, app: &App, target: Option<&Hit>) {
     if app.rows.is_empty() {
         let (text, color) = match &app.error {
             Some(e) => (e.as_str(), RED),
-            None if trash => ("The trash is empty.", FAINT),
+            None if trash => ("Nothing here. Deleted files wait in Blackhole for 30 minutes.", FAINT),
             None => ("Empty folder.", FAINT),
         };
         c.text(SIDE + 28, layout::row_y(0) + 8, text, color, 80);
@@ -272,7 +272,7 @@ pub fn window(c: &mut Canvas, app: &App) {
             many => format!("{} items", many.len()),
         };
         let verb = match &drop {
-            Some((_, None)) => "Trash",
+            Some((_, None)) => "Delete",
             Some((_, Some(dir))) if app.drag_copies(dir) => "Copy",
             _ => "Move",
         };

@@ -1,0 +1,6 @@
+# ~/.bashrc - read by every interactive shell.
+[[ $- != *i* ]] && return
+
+PS1='\u@\h:\w\$ '
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'

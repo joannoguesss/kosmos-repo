@@ -263,6 +263,8 @@ pub struct App {
     pub height: i32,
     pub dirty: bool,
     pub quit: bool,
+    /// Closing was asked: go as soon as the task has stopped.
+    quitting: bool,
     pub view: View,
     pub rows: Vec<Row>,
     pub selected: Vec<bool>,
@@ -303,6 +305,7 @@ impl App {
             height: 600,
             dirty: true,
             quit: false,
+            quitting: false,
             view: View::Dir(start),
             rows: Vec::new(),
             selected: Vec::new(),
@@ -708,7 +711,7 @@ impl App {
         let text = match job.action {
             Action::Copy => "Copying",
             Action::Move => "Moving",
-            Action::Trash => "Moving to Trash",
+            Action::Trash => "Moving to Blackhole",
             Action::Delete => "Deleting",
             Action::Restore => "Restoring",
             Action::NewFolder | Action::NewFile => "Creating",
@@ -807,6 +810,9 @@ impl App {
                 }
             }
         }
+        if self.quitting && self.busy.is_none() {
+            self.quit = true;
+        }
     }
 
     fn job_done(&mut self, job: Job, report: ops::Report) {
@@ -834,7 +840,7 @@ impl App {
             let verb = match job.action {
                 Action::Copy => "copy",
                 Action::Move => "move",
-                Action::Trash => "move to the trash",
+                Action::Trash => "move to Blackhole",
                 Action::Delete => "delete FOREVER",
                 Action::Restore => "restore",
                 Action::NewFolder | Action::NewFile => "create",
@@ -938,7 +944,7 @@ impl App {
                     .collect();
                 if !all.is_empty() {
                     self.dialog = Some(Dialog::new(
-                        "Empty the trash",
+                        "Empty Blackhole",
                         vec![format!(
                             "Deletes {} item(s) forever. This can't be undone.",
                             all.len()
@@ -1035,11 +1041,11 @@ impl App {
             if items.len() > 6 {
                 lines.push(format!("… and {} more", items.len() - 6));
             }
-            lines.push("The trash deletes it for good after 30 minutes.".into());
+            lines.push("After 30 minutes in Blackhole it is deleted for good.".into());
             self.dialog = Some(Dialog::new(
-                "Move to Trash?",
+                "Move to Blackhole?",
                 lines,
-                &["Cancel", "Move to Trash"],
+                &["Cancel", "Move to Blackhole"],
                 Purpose::Confirm(Job {
                     action: Action::Trash,
                     items,
@@ -1047,7 +1053,7 @@ impl App {
                 }),
             ));
         } else {
-            let mut lines = vec!["This disk has no trash. This can't be undone:".into()];
+            let mut lines = vec!["Blackhole does not reach this disk. This can't be undone:".into()];
             lines.extend(items.iter().take(6).map(|i| name_of(&i.src)));
             if items.len() > 6 {
                 lines.push(format!("… and {} more", items.len() - 6));
@@ -1229,7 +1235,7 @@ impl App {
             lines.push(format!("… and {} more", taken.len() - 6));
         }
         lines.push(if trash::can_hold(&job.items[taken[0]].dst) {
-            "If you replace, the old one goes to the trash.".into()
+            "If you replace, the old one goes to Blackhole.".into()
         } else {
             "If you replace, the old one is deleted FOREVER.".into()
         });
@@ -1352,8 +1358,11 @@ impl App {
             },
             Purpose::Quit => {
                 if button == 1 {
+                    // Not at once: the task takes away what it left half
+                    // done before the program goes.
                     self.cancel.store(true, Ordering::Relaxed);
-                    self.quit = true;
+                    self.quitting = true;
+                    self.quit = self.busy.is_none();
                 }
             }
         }
@@ -1361,7 +1370,8 @@ impl App {
 
     /// The window is being closed.
     pub fn close(&mut self) {
-        if self.busy.is_none() {
+        // Asked a second time, it goes at once: a task can hang.
+        if self.busy.is_none() || self.quitting {
             self.quit = true;
             return;
         }
@@ -1589,7 +1599,7 @@ impl App {
 
     fn background_menu(&mut self, x: i32, y: i32) {
         let items = if self.view == View::Trash {
-            vec![("Empty trash", Cmd::EmptyTrash)]
+            vec![("Empty Blackhole", Cmd::EmptyTrash)]
         } else {
             vec![
                 ("Paste", Cmd::Paste),
@@ -1715,7 +1725,7 @@ impl App {
                 }
             }
             (Hit::Side(Side::Trash), RIGHT) => {
-                self.open_menu(vec![("Empty trash", Cmd::EmptyTrash)], x, y)
+                self.open_menu(vec![("Empty Blackhole", Cmd::EmptyTrash)], x, y)
             }
             (Hit::Header(c), LEFT) => {
                 self.sort = (c, self.sort.0 != c || !self.sort.1);

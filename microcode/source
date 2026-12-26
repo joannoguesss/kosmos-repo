@@ -1,0 +1,8 @@
+https://github.com/intel/Intel-Linux-Processor-Microcode-Data-Files/archive/refs/tags/microcode-20261110.tar.gz 0cc4e3df5889987d108d051c35dba309
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd.bin 55ae79b82cbfddcf7142058be3c9ec2d
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd_fam15h.bin 3bdedb4466186a79c469f62120f6d7bb
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd_fam16h.bin 6a47a6393c52ddfc0b5b044efc076a77
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd_fam17h.bin 96c79e560e0aa478eb69b3c92293f6e8
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd_fam19h.bin 348e108494e8e9d4fe1ff5501406d6b4
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/amd-ucode/microcode_amd_fam1ah.bin 18ee9ba6b46684b2910311f815fa82a5
+https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/LICENSES/LICENSE.amd-ucode 450f217aadc787514165e9568652d700

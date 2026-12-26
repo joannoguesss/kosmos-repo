@@ -84,4 +84,6 @@ sysklogd
 sysvinit
 bootscripts
 linux
-iwlwifi-firmware
+microcode
+wireless-regdb
+hwreport

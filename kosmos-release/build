@@ -7,3 +7,6 @@ install -Dm644 logo-56.txt "$1/etc/kosmos/logo-56.txt"
 install -Dm644 fastfetch.jsonc "$1/etc/fastfetch/config.jsonc"
 # Wrapper in front of /usr/bin/fastfetch: picks the logo by width.
 install -Dm755 fastfetch   "$1/usr/local/bin/fastfetch"
+# What a new user starts with.
+install -Dm644 bash_profile "$1/etc/skel/.bash_profile"
+install -Dm644 bashrc       "$1/etc/skel/.bashrc"

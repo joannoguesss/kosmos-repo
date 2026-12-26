@@ -119,7 +119,7 @@ pub fn rows_that_fit(height: i32) -> usize {
 /// and the directory each one stands for.
 pub fn path_parts(app: &App) -> (String, Vec<(usize, usize, PathBuf)>) {
     let Some(dir) = app.dir() else {
-        return ("Trash".into(), Vec::new());
+        return ("Blackhole: deleted files".into(), Vec::new());
     };
     let mut text = String::from("/");
     let mut parts = vec![(0, 1, PathBuf::from("/"))];

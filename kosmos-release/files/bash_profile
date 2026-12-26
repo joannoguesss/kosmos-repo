@@ -1,0 +1,4 @@
+# ~/.bash_profile - read when you log in.
+if [ -f ~/.bashrc ]; then
+	. ~/.bashrc
+fi

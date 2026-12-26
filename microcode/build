@@ -1,0 +1,16 @@
+# Fixes for Intel and AMD processors. GRUB hands /boot/ucode.img to the
+# kernel, which takes the one for its processor before anything else.
+# It must not be compressed.
+d=kernel/x86/microcode
+mkdir -p $d "$1/boot" "$1/usr/share/licenses/microcode"
+cat intel-ucode/* > $d/GenuineIntel.bin
+cat microcode_amd*.bin > $d/AuthenticAMD.bin
+# Intel wants its data on a multiple of 16 bytes: an empty directory entry
+# in front of the others puts the first file there. So Intel goes first;
+# AMD does not mind.
+mkdir pad
+printf '%s\n' pad kernel kernel/x86 $d $d/GenuineIntel.bin \
+	$d/AuthenticAMD.bin |
+	cpio -o -H newc -R 0:0 --reproducible --quiet > "$1/boot/ucode.img"
+cp license "$1/usr/share/licenses/microcode/intel"
+cp LICENSE.amd-ucode "$1/usr/share/licenses/microcode/amd"

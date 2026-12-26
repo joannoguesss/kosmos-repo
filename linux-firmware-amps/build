@@ -1,0 +1,20 @@
+# Firmware from linux-firmware for one maker of hardware, compressed with
+# zstd (the kernel unpacks it). files/drop, if there is one, lists files
+# that no module of the Kosmos kernel asks for.
+fw="$1/usr/lib/firmware"
+mkdir -p "$fw"
+for p in 'cirrus/' 'cs42l43' 'ti/audio/tas2781/' 'ti/audio/tas2563/' 'TAS2' 'TIAS' 'INT8866' 'ctefx' 'ctspeq'; do
+	sh copy-firmware.sh --zstd -p "$p" "$fw" > copy.log 2>&1 ||
+		{ cat copy.log; exit 1; }
+	cat copy.log
+	# It only warns about a link whose target was not copied first.
+	if grep -q "skipping link" copy.log; then exit 1; fi
+done
+# Bluetooth, for a later version.
+find "$fw" -name '*.hcd.zst' -delete
+if [ -f drop ]; then
+	while read -r f; do rm -f "$fw/$f.zst"; done < drop
+	find "$fw" -xtype l -delete
+fi
+mkdir -p "$1/usr/share/licenses/linux-firmware-amps"
+cp -r WHENCE LICEN* "$1/usr/share/licenses/linux-firmware-amps/"

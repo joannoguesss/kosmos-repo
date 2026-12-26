@@ -1,0 +1,96 @@
+#!/bin/sh
+# hwreport - what of this computer Kosmos cannot use.
+#
+# Usage: hwreport           (as root, to read the kernel messages)
+#        hwreport firmware  the firmware packages this computer needs
+#
+# Changes nothing. SYSFS can point somewhere else, for tests.
+
+sys=${SYSFS:-/sys}
+
+# package module: the firmware package that driver needs, if any. The
+# wifi drivers build most file names while they run, so the module name
+# is what tells, not what the module declares.
+package() {
+	case $1 in
+	i915 | xe | iwlwifi | intel_ish_ipc | e100) echo linux-firmware-intel ;;
+	amdgpu | snd_sof_amd_*) echo linux-firmware-amd ;;
+	ath9k_htc | ath1[0-2]k*) echo linux-firmware-qualcomm ;;
+	mt7*) echo linux-firmware-mediatek ;;
+	r8169 | r8152 | r8153_ecm | rtl8* | rtw* | realtek) echo linux-firmware-realtek ;;
+	brcm* | bnx2 | tg3) echo linux-firmware-broadcom ;;
+	*cs35l* | *cs40l* | *cs42l43* | *tas2781* | *tas2563* | *ca0132) echo linux-firmware-amps ;;
+	snd_sof*) echo sof-firmware ;;
+	esac
+}
+
+# Every device counts, also one without a driver yet. A superset is fine:
+# a sound card that two drivers claim gets the firmware of both.
+firmware() {
+	find "$sys/devices" -name modalias -exec cat {} + 2>/dev/null |
+		sort -u |
+		while read -r alias; do
+			modprobe -R "$alias" 2>/dev/null || true
+		done |
+		sort -u |
+		while read -r mod; do package "$mod"; done |
+		sort -u
+}
+
+case ${1:-} in
+firmware) firmware; exit ;;
+'') ;;
+*) echo "usage: hwreport [firmware]" >&2; exit 1 ;;
+esac
+
+# one_bus bus: every device of the bus that no driver has taken.
+one_bus() {
+	for d in "$sys/bus/$1/devices"/*; do
+		[ -e "$d/modalias" ] || continue
+		[ -e "$d/driver" ] && continue
+		alias=$(cat "$d/modalias")
+		case $1:$(cat "$d/class" 2>/dev/null) in
+		# Bridges, memory and the interrupt, DMA and timer chips
+		# do not need a driver of their own.
+		pci:0x05* | pci:0x06* | pci:0x080[0-3]*) continue ;;
+		esac
+		mod=$(modprobe -R "$alias" 2>/dev/null | tr '\n' ' ')
+		echo "  $1 ${d##*/}  $alias  ${mod:+(module: $mod)}"
+	done
+}
+
+echo "Computer:  $(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" \
+	"$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)"
+echo "CPU:       $(sed -n 's/^model name[^:]*: //p' /proc/cpuinfo | head -n 1)"
+echo "Kernel:    $(uname -r)"
+
+echo
+echo "Screen:"
+for d in "$sys/class/drm"/card[0-9]; do
+	[ -e "$d/device/driver" ] || continue
+	echo "  ${d##*/}: $(basename "$(readlink "$d/device/driver")")"
+done
+
+echo "Network:"
+for d in "$sys/class/net"/*; do
+	[ -e "$d/device/driver" ] || continue
+	echo "  ${d##*/}: $(basename "$(readlink "$d/device/driver")")"
+done
+
+echo "Sound:"
+sed -n 's/^ *[0-9].*\]: /  /p' /proc/asound/cards 2>/dev/null
+
+echo
+echo "Devices without a driver:"
+out=$(one_bus pci; one_bus usb; one_bus i2c; one_bus sdio)
+echo "${out:-  none}"
+
+echo
+echo "Firmware and driver errors:"
+if log=$(dmesg 2>/dev/null); then
+	err=$(echo "$log" | grep -iE \
+		'firmware.*(fail|error|not found)|failed to load .*(fw|bin|ucode)|probe.*failed|no (suitable )?firmware')
+	echo "${err:-  none}" | tail -n 30
+else
+	echo "  run as root to see them"
+fi

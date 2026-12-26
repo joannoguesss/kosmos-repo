@@ -30,6 +30,14 @@
  * (what there is, with the sha256 of each) and "index.sig" (Ed25519, by
  * the main key). "key" is the main key, signed by the reserve key.
  *
+ * A capsule is a program sealed in /opt/capsule/<name> with its own libraries
+ * (see capsule(1)). "capsules" and "capsules.sig", in a release of their own
+ * called "capsules", say which there are and in what version. What each one is made
+ * of is a small signed definition, which mkcapsule.sh turns into the capsule. A
+ * capsule is built beside the one in use and swapped with it whole, the one
+ * before is kept, and data/ is never touched. kpm writes nothing about a
+ * capsule outside its folder, so removing the folder removes the capsule.
+ *
  * Nothing is unpacked over the system. Everything goes first to
  * var/db/kosmos/txn, on the same disk, with hard links to the files it
  * will replace and a plan; then each file is put in place with
@@ -51,6 +59,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
@@ -81,7 +90,9 @@ static const char *repo, *root, *cache, *url_base, *keys;
 static char top[PATH_MAX]; /* $KPM_ROOT/var/db/kosmos */
 static char db[PATH_MAX];  /* top/installed */
 static char txn[PATH_MAX]; /* top/txn */
+static char capsuledir[PATH_MAX]; /* $KPM_ROOT/opt/capsule */
 static int failed;         /* exit status */
+static long update_id;     /* the update under way, once it changes anything */
 
 static void die(const char *fmt, ...)
 {
@@ -308,6 +319,14 @@ static void write_file(const char *path, const char *text)
 
 	if (!f || fputs(text, f) < 0 || fclose(f) != 0)
 		die("cannot write %s", path);
+}
+
+/* The number a file holds, or 0. */
+static long read_number(const char *path)
+{
+	char line[64];
+
+	return read_word(path, line, sizeof(line)) ? atol(line) : 0;
 }
 
 static void check_name(const char *name)
@@ -734,6 +753,18 @@ static void sync_all(void)
 		sync(); /* it may be another disk */
 }
 
+/* /opt may be another disk than the database. */
+static void sync_all_capsules(void)
+{
+	int fd = open(capsuledir, O_RDONLY | O_DIRECTORY);
+
+	if (fd >= 0) {
+		if (syncfs(fd) < 0)
+			die("cannot sync the disk: %s", strerror(errno));
+		close(fd);
+	}
+}
+
 /* Replace a small file in one go and wait until it is on the disk. */
 static void write_safe(const char *path, const char *text)
 {
@@ -747,6 +778,23 @@ static void write_safe(const char *path, const char *text)
 	    close(fd) < 0 || rename(tmp, path) < 0)
 		die("cannot write %s: %s", path, strerror(errno));
 	sync_all();
+}
+
+/*
+ * The number of this update: the system and the capsules it changes keep it,
+ * so that "kpm back" knows what the last one changed.
+ */
+static long this_update(void)
+{
+	char p[PATH_MAX], s[32];
+
+	if (!update_id) {
+		pathf(p, "%s/update", top);
+		update_id = read_number(p) + 1;
+		snprintf(s, sizeof(s), "%ld\n", update_id);
+		write_safe(p, s);
+	}
+	return update_id;
 }
 
 static void set_state(const char *s)
@@ -1364,16 +1412,28 @@ static void resume(void)
 	heed_signals();
 }
 
+static int back_capsules(long id);
+
 static void go_back(void)
 {
 	char p[PATH_MAX];
-	int s = state();
+	int s = state(), system = 1, n = 0;
+	long id;
 
 	if (s == 0)
 		rmrf(txn);
 	if (s <= 0) {
-		if (!exists(pathf(p, "%s/back", top)))
-			die("nothing to go back to");
+		/* Only what the last update changed. */
+		id = read_number(pathf(p, "%s/update", top));
+		if (id) {
+			n = back_capsules(id);
+			system = read_number(pathf(p, "%s/back/id", top)) == id;
+		}
+		if (!system || !exists(pathf(p, "%s/back", top))) {
+			if (!n)
+				die("nothing to go back to");
+			return;
+		}
 		mkdirs(txn);
 	}
 	ignore_signals();
@@ -1536,8 +1596,11 @@ static void change(const struct pkgs *in, const struct list *out,
 		write_file(pathf(p, "%s/db/release", txn), old);
 		plan_file("db/release", "var/db/kosmos/release");
 	}
-	if (keep)
+	if (keep) {
 		write_file(pathf(p, "%s/save", txn), "");
+		snprintf(old, sizeof(old), "%ld\n", this_update());
+		write_file(pathf(p, "%s/back/id", txn), old);
+	}
 	if (fclose(plan) != 0 || fclose(undo) != 0)
 		die("cannot write in %s", txn);
 
@@ -1644,7 +1707,7 @@ static int fetch(const char *what, const char *to, int fresh)
 {
 	char from[PATH_MAX], part[PATH_MAX];
 	/* A progress bar for packages, not for the few bytes of an index. */
-	int bar = isatty(2) && strncmp(what, "latest/", 7) != 0;
+	int bar = isatty(2) && strstr(what, ".tar.zst") != NULL;
 	char *argv[] = { NCP, bar ? "-c" : "-cq", "-o", part, from, NULL };
 	int i;
 
@@ -1652,6 +1715,12 @@ static int fetch(const char *what, const char *to, int fresh)
 	pathf(part, "%s.part", to);
 	if (fresh)
 		unlink(part);
+	/* A release in a directory, such as the one of the install medium. */
+	if (from[0] == '/') {
+		char *cp[] = { "cp", "--", from, part, NULL };
+
+		return run(NULL, NULL, cp) && rename(part, to) == 0;
+	}
 	for (i = 0; i < TRIES; i++) {
 		if (i)
 			sleep(2);
@@ -1671,6 +1740,37 @@ static long key_number(const char *path)
 	       sscanf(line, "kosmos-key %ld", &n) == 1 ? n : 0;
 }
 
+/* The key in use: the one kpm came with, or a later one kept in top. */
+static void stored_key(char *mine)
+{
+	char p[PATH_MAX];
+
+	pathf(mine, "%s/key", top);
+	if (key_number(pathf(p, "%s/key", keys)) >= key_number(mine))
+		pathf(mine, "%s", p);
+	if (!key_number(mine))
+		die("no key in %s", keys);
+}
+
+/* Is sig the signature of file by the key in keyfile? Uses dir. */
+static int signed_main(const char *dir, const char *keyfile, const char *file,
+		       const char *sig)
+{
+	char p[PATH_MAX];
+	struct list l = read_lines(keyfile);
+	FILE *f;
+	size_t i;
+
+	/* Without its first line the key file is plain PEM. */
+	f = fopen(pathf(p, "%s/main.pub", dir), "w");
+	for (i = 1; f && i < l.n; i++)
+		fprintf(f, "%s\n", l.v[i]);
+	if (!f || fclose(f) != 0)
+		die("cannot write %s", p);
+	free_list(&l);
+	return signed_by(p, file, sig);
+}
+
 /*
  * Get the index and check it. The main key may have changed: a new one
  * counts if the reserve key signed it and its number is higher. store:
@@ -1682,9 +1782,6 @@ static void get_index(int store)
 	char index[PATH_MAX], isig[PATH_MAX], mine[PATH_MAX], p[PATH_MAX];
 	char tmp[] = "/tmp/kpm-XXXXXX", serial[64];
 	long seen = 0;
-	FILE *f;
-	size_t i;
-	struct list l;
 
 	if (store) {
 		mkdirs(pathf(dir, "%s/net", cache));
@@ -1703,12 +1800,7 @@ static void get_index(int store)
 	    !fetch("latest/download/index.sig", isig, 1))
 		die("cannot get the index from %s", url_base);
 
-	/* The key in use: the one kpm came with, or a later one. */
-	pathf(mine, "%s/key", top);
-	if (key_number(pathf(p, "%s/key", keys)) >= key_number(mine))
-		pathf(mine, "%s", p);
-	if (!key_number(mine))
-		die("no key in %s", keys);
+	stored_key(mine);
 	if (key_number(key) > key_number(mine)) {
 		if (!signed_by(pathf(p, "%s/reserve.pub", keys), key, sig))
 			die("the release has a new key, and it is not signed by "
@@ -1725,15 +1817,7 @@ static void get_index(int store)
 		}
 	}
 
-	/* Without its first line the key file is plain PEM. */
-	l = read_lines(mine);
-	f = fopen(pathf(p, "%s/main.pub", dir), "w");
-	for (i = 1; f && i < l.n; i++)
-		fprintf(f, "%s\n", l.v[i]);
-	if (!f || fclose(f) != 0)
-		die("cannot write %s", p);
-	free_list(&l);
-	if (!signed_by(p, index, isig))
+	if (!signed_main(dir, mine, index, isig))
 		die("the index is not signed by the main key: nothing done");
 
 	read_index(index);
@@ -1978,6 +2062,7 @@ static struct entry **news(size_t *n, int print)
 /* ---- Commands ------------------------------------------------------- */
 
 static void install_source(const char *name, int depth, int force, int local);
+static void install_index(const char *name);
 
 /* Install one package or, for a dependency, make sure it is there. */
 static void install_index(const char *name)
@@ -2036,20 +2121,483 @@ static void install_source(const char *name, int depth, int force, int local)
 	change(&in, NULL, NULL, 0);
 }
 
+/* ---- Capsules ---------------------------------------------------------- */
+
+/*
+ * The index of the capsules:
+ *
+ *   capsules <serial> <date>
+ *   <name> <version> <sha256> <size> <MB needed>
+ *
+ * A capsule:
+ *
+ *   /opt/capsule/<name>/current  what is used: root/, capsule.conf, share/, and
+ *                            version, sum and, if "kpm update" brought
+ *                            it, the number of that update
+ *                   old      the one before, the same
+ *                   new      one being built
+ *                   share    a link to current/share, for the menus
+ *                   cache    downloads
+ *                   data     what belongs to the user
+ *
+ * The launcher keeps a shared lock on the tree it runs from.
+ */
+struct capsule_entry {
+	char *name, *ver, *sum;
+	long long size, need;
+};
+
+static struct capsule_entry *cidx;
+static size_t ncidx;
+
+/* capsuledir/<name>, or a file in it. */
+static char *capsule_path(char *buf, const char *name, const char *rest)
+{
+	return pathf(buf, "%s/%s%s%s", capsuledir, name, *rest ? "/" : "",
+		     rest);
+}
+
+static int is_capsule(const char *name)
+{
+	char p[PATH_MAX];
+	struct stat st;
+
+	return *name != '.' && !strchr(name, '/') &&
+	       lstat(capsule_path(p, name, ""), &st) == 0 &&
+	       S_ISDIR(st.st_mode);
+}
+
+/* A folder an install left half way has no current/: not a capsule yet. */
+static int is_made(const char *name)
+{
+	char p[PATH_MAX];
+
+	return exists(capsule_path(p, name, "current"));
+}
+
+static struct list all_capsules(void)
+{
+	struct list l = { NULL, 0 };
+	struct dirent **names;
+	int i, n = scandir(capsuledir, &names, NULL, alphasort);
+
+	for (i = 0; i < n; i++) {
+		if (is_capsule(names[i]->d_name))
+			add(&l, names[i]->d_name);
+		free(names[i]);
+	}
+	if (n >= 0)
+		free(names);
+	return l;
+}
+
+/* A line of current/<what>, or "" . */
+static const char *capsule_word(const char *name, const char *what, char *buf,
+			    size_t size)
+{
+	char p[PATH_MAX], q[PATH_MAX];
+
+	pathf(q, "current/%s", what);
+	if (!read_word(capsule_path(p, name, q), buf, size))
+		buf[0] = '\0';
+	return buf;
+}
+
+static int in_use(const char *name, const char *tree)
+{
+	char p[PATH_MAX];
+	int fd, busy;
+
+	fd = open(capsule_path(p, name, tree),
+		  O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0)
+		return 0;
+	busy = flock(fd, LOCK_EX | LOCK_NB) < 0;
+	close(fd);
+	return busy;
+}
+
+static void rename_or_die(const char *from, const char *to)
+{
+	if (rename(from, to) < 0)
+		die("%s: %s", to, strerror(errno));
+}
+
+static void swap_capsule(const char *name)
+{
+	char p[PATH_MAX], q[PATH_MAX];
+
+	capsule_path(p, name, "current");
+	capsule_path(q, name, "old");
+	if (renameat2(AT_FDCWD, p, AT_FDCWD, q, RENAME_EXCHANGE) < 0)
+		die("cannot swap %s: %s", p, strerror(errno));
+}
+
+/* The menus look for the entry of a capsule in <name>/share. */
+static void link_share(const char *name)
+{
+	char p[PATH_MAX];
+	struct stat st;
+
+	if (lstat(capsule_path(p, name, "share"), &st) != 0 &&
+	    symlink("current/share", p) < 0)
+		die("%s: %s", p, strerror(errno));
+}
+
+/* Undo what update id changed in the capsules; returns how many. */
+static int back_capsules(long id)
+{
+	struct list l = all_capsules();
+	char p[PATH_MAX], ver[256];
+	size_t i;
+	int n = 0;
+
+	for (i = 0; i < l.n; i++) {
+		const char *name = l.v[i];
+
+		capsule_path(p, name, "current/update");
+		if (read_number(p) != id ||
+		    !exists(capsule_path(p, name, "old")))
+			continue;
+		ignore_signals();
+		/* What goes back in use was not brought by any update. */
+		unlink(capsule_path(p, name, "old/update"));
+		swap_capsule(name);
+		sync_all_capsules();
+		heed_signals();
+		capsule_word(name, "version", ver, sizeof(ver));
+		msg("%s: back to %s", name, *ver ? ver : "how it was");
+		n++;
+	}
+	free_list(&l);
+	return n;
+}
+
+static struct capsule_entry *lookup_capsule(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < ncidx; i++)
+		if (strcmp(cidx[i].name, name) == 0)
+			return &cidx[i];
+	return NULL;
+}
+
+static void read_capsules(const char *path, long *serial)
+{
+	struct list l = read_lines(path);
+	size_t i;
+
+	if (!l.n || sscanf(l.v[0], "capsules %ld", serial) != 1)
+		die("%s: not an index of capsules", path);
+	cidx = xmalloc(l.n * sizeof(*cidx));
+	ncidx = 0;
+	for (i = 1; i < l.n; i++) {
+		struct capsule_entry *b = &cidx[ncidx++];
+		char *w[6];
+		int n = 0;
+
+		for (w[n] = strtok(l.v[i], " "); w[n] && n < 5;)
+			w[++n] = strtok(NULL, " ");
+		if (n != 5 || w[5] || strlen(w[2]) != 64)
+			die("%s: bad line %lu", path, (unsigned long)i + 1);
+		check_word(w[0]);
+		check_word(w[1]);
+		b->name = w[0];
+		b->ver = w[1];
+		b->sum = w[2];
+		b->size = atoll(w[3]);
+		b->need = atoll(w[4]);
+	}
+}
+
+/*
+ * Get the index of the capsules. Returns 0 if there is no good one: then the
+ * capsules are left as they are, and the system goes on all the same.
+ */
+static int get_capsules(int store)
+{
+	static int have;
+	char dir[PATH_MAX], index[PATH_MAX], sig[PATH_MAX], key[PATH_MAX];
+	char p[PATH_MAX], s[64];
+	char tmp[] = "/tmp/kpm-XXXXXX";
+	long serial = 0, seen;
+	int ok = 0;
+
+	if (have)
+		return 1;
+	if (store) {
+		mkdirs(pathf(dir, "%s/net/capsules", cache));
+	} else {
+		if (!mkdtemp(tmp))
+			die("%s: %s", tmp, strerror(errno));
+		pathf(dir, "%s", tmp);
+	}
+	pathf(index, "%s/capsules", dir);
+	pathf(sig, "%s/capsules.sig", dir);
+	stored_key(key);
+	if (!fetch("download/capsules/capsules", index, 1) ||
+	    !fetch("download/capsules/capsules.sig", sig, 1)) {
+		msg("capsules: cannot get their index from %s", url_base);
+	} else if (!signed_main(dir, key, index, sig)) {
+		msg("capsules: their index is not signed by the main key");
+	} else {
+		read_capsules(index, &serial);
+		seen = read_number(pathf(p, "%s/capsule-serial", top));
+		if (serial < seen) {
+			msg("capsules: their index is older than one seen "
+			    "before (%ld, had %ld)", serial, seen);
+			ncidx = 0;
+		} else {
+			ok = 1;
+		}
+	}
+	if (ok && store) {
+		snprintf(s, sizeof(s), "%ld\n", serial);
+		write_safe(pathf(p, "%s/capsule-serial", top), s);
+	}
+	rmrf(dir);
+	have = ok;
+	return ok;
+}
+
+/* Is there a capsule package to run and build capsules with? */
+static int have_launcher(void)
+{
+	if (is_installed("capsule"))
+		return 1;
+	if (!lookup("capsule")) {
+		msg("capsules: this Kosmos has no capsule package yet: "
+		    "kpm update first");
+		return 0;
+	}
+	install_index("capsule");
+	return 1;
+}
+
+/*
+ * Build the version of the index beside the one in use and swap them.
+ * updating: "kpm back" will undo it. Returns 0 if the capsule stays as it was.
+ */
+static int place_capsule(const struct capsule_entry *b, int updating)
+{
+	char dir[PATH_MAX], def[PATH_MAX], file[PATH_MAX], what[PATH_MAX];
+	char new[PATH_MAX], p[PATH_MAX], q[PATH_MAX], num[96];
+	char mkcapsule[PATH_MAX], launcher[PATH_MAX];
+	struct statvfs vfs;
+
+	if (in_use(b->name, "old")) {
+		msg("%s: the version before is still running: close it and "
+		    "try again", b->name);
+		return 0;
+	}
+	mkdirs(capsule_path(p, b->name, ""));
+	if (statvfs(p, &vfs) == 0 &&
+	    (long long)vfs.f_bavail * (long long)vfs.f_frsize <
+	    b->need * 1000000) {
+		msg("%s: not enough room: it needs %lld MB free", b->name,
+		    b->need);
+		return 0;
+	}
+
+	mkdirs(pathf(dir, "%s/net/capsules", cache));
+	pathf(file, "%s/%s-%s.tar.zst", dir, b->name, b->ver);
+	pathf(what, "download/capsules/%s-%s.tar.zst", b->name, b->ver);
+	if ((!exists(file) || !sum_ok(file, b->sum)) &&
+	    (!fetch(what, file, 1) || !sum_ok(file, b->sum))) {
+		unlink(file);
+		msg("%s: cannot get %s as the index says it is", b->name, what);
+		return 0;
+	}
+	pathf(def, "%s/def/%s", dir, b->name);
+	rmrf(def);
+	mkdirs(def);
+	{
+		char *argv[] = { "tar", "-I", "zstd -q", "-xf", file, "-C", def,
+			NULL };
+
+		if (!run(NULL, NULL, argv))
+			die("%s: cannot unpack %s", b->name, file);
+	}
+
+	msg("%s %s: making the capsule", b->name, b->ver);
+	capsule_path(new, b->name, "new");
+	rmrf(new);
+	{
+		char *argv[] = { "sh", mkcapsule, def, new, NULL };
+
+		pathf(mkcapsule, "%s/usr/lib/capsule/mkcapsule.sh", root);
+		if (!run(NULL, NULL, argv)) {
+			rmrf(new);
+			msg("%s: it could not be made", b->name);
+			return 0;
+		}
+	}
+	{
+		/* The launcher has to understand the new capsule.conf. */
+		char *argv[] = { launcher, "--check", p, NULL };
+
+		pathf(launcher, "%s/usr/bin/capsule", root);
+		pathf(p, "%s/capsule.conf", new);
+		if (!run(NULL, NULL, argv)) {
+			rmrf(new);
+			msg("%s: it needs a newer capsule package: "
+			    "kpm update first", b->name);
+			return 0;
+		}
+	}
+	snprintf(num, sizeof(num), "%s\n", b->ver);
+	write_file(pathf(p, "%s/version", new), num);
+	snprintf(num, sizeof(num), "%s\n", b->sum);
+	write_file(pathf(p, "%s/sum", new), num);
+	if (updating) {
+		snprintf(num, sizeof(num), "%ld\n", this_update());
+		write_file(pathf(p, "%s/update", new), num);
+	}
+	sync_all_capsules();
+
+	ignore_signals();
+	capsule_path(p, b->name, "current");
+	if (exists(p)) {
+		capsule_path(q, b->name, "old");
+		rmrf(q);
+		step();
+		rename_or_die(new, q);
+		step();
+		swap_capsule(b->name);
+	} else {
+		/* An old/ with no current/ is a leftover, not a version. */
+		rmrf(capsule_path(q, b->name, "old"));
+		step();
+		rename_or_die(new, p);
+	}
+	step();
+	link_share(b->name);
+	sync_all_capsules();
+	heed_signals();
+	rmrf(dir);
+	msg("%s %s: installed (capsule)", b->name, b->ver);
+	return 1;
+}
+
+/* Is the capsule not the one of the index? */
+static int capsule_stale(const struct capsule_entry *b)
+{
+	char sum[128];
+
+	capsule_word(b->name, "sum", sum, sizeof(sum));
+	return strcmp(sum, b->sum) != 0;
+}
+
+/* Say what there is to do in the capsules, and do it if asked. */
+static void update_capsules(int doit, int store)
+{
+	struct list l = all_capsules();
+	char ver[256];
+	int launcher = 0;
+	size_t i;
+
+	if (!l.n)
+		return;
+	if (!get_capsules(store)) {
+		msg("capsules: left as they are");
+		failed = 1;
+		return;
+	}
+	for (i = 0; i < l.n; i++) {
+		struct capsule_entry *b = lookup_capsule(l.v[i]);
+
+		if (!b || !is_made(b->name))
+			continue;
+		if (doit)
+			link_share(b->name);
+		if (!capsule_stale(b))
+			continue;
+		capsule_word(b->name, "version", ver, sizeof(ver));
+		printf("%s %s -> %s (capsule)\n", b->name,
+		       *ver ? ver : "?", b->ver);
+		if (!doit)
+			continue;
+		if (!launcher && !have_launcher()) {
+			failed = 1;
+			break;
+		}
+		launcher = 1;
+		if (!place_capsule(b, 1))
+			failed = 1;
+	}
+	free_list(&l);
+}
+
+/* Install name if it is a capsule; returns 0 if it is not one. */
+static int install_capsule(const char *name)
+{
+	struct capsule_entry *b;
+	char p[PATH_MAX];
+
+	check_name(name);
+	if (!get_capsules(1))
+		die("%s is not a package, and the capsules cannot be reached",
+		    name);
+	b = lookup_capsule(name);
+	if (!b)
+		return 0;
+	if (exists(capsule_path(p, name, "current")) && !capsule_stale(b)) {
+		link_share(name);
+		msg("%s %s is installed already", name, b->ver);
+		return 1;
+	}
+	/* A second one beside it would look like the user's data is gone. */
+	if (!exists(capsule_path(p, name, "current")) &&
+	    exists(pathf(p, "%s/opt/box/%s", root, name))) {
+		msg("%s: there is a box in /opt/box/%s: move it first "
+		    "(convert-box.sh)", name, name);
+		failed = 1;
+		return 1;
+	}
+	if (!have_launcher() || !place_capsule(b, 0))
+		failed = 1;
+	return 1;
+}
+
+static void print_capsule(const char *name)
+{
+	char ver[256];
+
+	capsule_word(name, "version", ver, sizeof(ver));
+	printf("%s %s (capsule)\n", name, *ver ? ver : "?");
+}
+
 static void remove_pkgs(char **names, int n)
 {
-	struct list out = { NULL, 0 };
+	struct list out = { NULL, 0 }, gone = { NULL, 0 };
 	char p[PATH_MAX];
 	struct dirent *de;
 	size_t i;
 	DIR *d;
 
+	/* Look at everything before removing anything. */
 	for (i = 0; i < (size_t)n; i++) {
 		check_name(names[i]);
-		if (!is_installed(names[i]))
+		if (is_installed(names[i])) {
+			if (!in_list(&out, names[i]))
+				add(&out, names[i]);
+		} else if (!is_capsule(names[i])) {
 			die("%s: not installed", names[i]);
-		if (!in_list(&out, names[i]))
-			add(&out, names[i]);
+		} else if (in_use(names[i], "current") ||
+			   in_use(names[i], "old")) {
+			die("%s: it is running: close it first", names[i]);
+		} else if (!in_list(&gone, names[i])) {
+			add(&gone, names[i]);
+		}
+	}
+	if (in_list(&out, "capsule")) {
+		struct list l = all_capsules();
+
+		for (i = 0; i < l.n; i++)
+			if (is_made(l.v[i]) && !in_list(&gone, l.v[i]))
+				die("capsule: needed by %s", l.v[i]);
+		free_list(&l);
 	}
 	d = opendir(db);
 	while (d && (de = readdir(d))) {
@@ -2065,7 +2613,12 @@ static void remove_pkgs(char **names, int n)
 	}
 	if (d)
 		closedir(d);
-	change(NULL, &out, NULL, 0);
+	for (i = 0; i < gone.n; i++) {
+		rmrf(capsule_path(p, gone.v[i], ""));
+		msg("%s: removed, with its data", gone.v[i]);
+	}
+	if (out.n)
+		change(NULL, &out, NULL, 0);
 }
 
 static void print_pkg(const char *name)
@@ -2103,6 +2656,8 @@ static void update(void)
 	else if (!installed_release(rel, sizeof(rel)) || strcmp(rel, idx_ver) != 0)
 		change(NULL, NULL, idx_ver, 0);
 	free(l);
+	/* After the system: a capsule may need the newer launcher. */
+	update_capsules(1, 1);
 }
 
 /* One kpm at a time. The lock goes when the program ends. */
@@ -2158,10 +2713,16 @@ int main(int argc, char *argv[])
 	pathf(top, "%s/var/db/kosmos", root);
 	pathf(db, "%s/installed", top);
 	pathf(txn, "%s/txn", top);
+	pathf(capsuledir, "%s/opt/capsule", root);
 	umask(022);
 
 	if (strcmp(cmd, "list") == 0) {
+		struct list l = all_capsules();
+
 		each_installed(print_pkg);
+		for (n = 0; n < l.n; n++)
+			if (is_made(l.v[n]))
+				print_capsule(l.v[n]);
 		return 0;
 	}
 	if (strcmp(cmd, "build") == 0) {
@@ -2180,6 +2741,7 @@ int main(int argc, char *argv[])
 		}
 		get_index(store);
 		free(news(&n, 1));
+		update_capsules(0, store);
 		return 0;
 	}
 
@@ -2215,7 +2777,7 @@ int main(int argc, char *argv[])
 	for (i = 2 + src; i < argc; i++) {
 		if (src || !nidx)
 			install_source(argv[i], 0, 1, src);
-		else
+		else if (lookup(argv[i]) || !install_capsule(argv[i]))
 			install_index(argv[i]);
 	}
 	return failed;

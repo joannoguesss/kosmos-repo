@@ -44,8 +44,12 @@ On a running system, `kpm install` of a base package replaces files in use
 (libc, the shell, the kernel). Try it with `mkroot` first.
 
 - The test suites are not run.
-- `linux`, `iwlwifi-firmware` and `intel-microcode` are for the ThinkPad
-  L480.
+- `linux` is one kernel for any 64-bit PC, and `microcode` has the fixes for
+  Intel and AMD processors. The firmware is not in `base`: each computer
+  takes its own, `doas kpm install $(hwreport firmware)`.
+- `iwlwifi-firmware` and `i915-firmware` are only for the kernel of 0.3
+  (6.16.1-kosmos4), which cannot read compressed firmware. Keep them while it
+  is GRUB's "previous kernel".
 - `git` carries its own small libcurl inside, for https. There is no
   `curl` package.
 - `grub` is the UEFI version, and never writes to the disk's boot loader.
@@ -62,13 +66,23 @@ writes the index to sign. See the top of the script.
 Base: see [base/depends](base/depends).
 
 On top of it: alsa-lib, alsa-utils, battery, cpio, dhcpcd, dosfstools,
-fastfetch, firewall, git, glib, intel-microcode, kosmos-release, kpm,
+fastfetch, firewall, git, glib, gravity, kosmos-release, kpm,
 libburn, libisoburn, libisofs, libmnl, libnftnl, libnl, libtasn1, lidd,
 lua, make-ca, mtools, nano, ncp, net, nftables, ntp, opendoas, openssh,
 p11-kit, pcre2, pipewire, pixman, qemu, squashfs-tools, usb, which,
 wireplumber, wpa_supplicant, zram.
 
-The desktop (install `kosmos-desktop`, which brings the rest): bright,
+Firmware and hardware: hwreport, microcode, wireless-regdb, sof-firmware,
+linux-firmware-amd, linux-firmware-amps, linux-firmware-broadcom,
+linux-firmware-intel, linux-firmware-mediatek, linux-firmware-qualcomm,
+linux-firmware-realtek.
+
+For the installer and encrypted disks: cryptsetup, device-mapper,
+efibootmgr, efivar, kosmos-crypt, popt.
+
+Program capsules (`kpm install waterfox`): capsule.
+
+The desktop (install `kosmos-desktop`, which brings the rest): alsa-ucm-conf, bright,
 cairo, fcft, font-ibm-vga, fontconfig, foot, freetype, fribidi, fuzzel,
 harfbuzz, json-c, kbar, kosmos-desktop, kosmos-explorer, libdisplay-info,
 libdrm, libevdev, libinput, libpng, libxkbcommon, mesa, pango, seatd, sway, swaybg, swaylock,
@@ -83,8 +97,9 @@ pipewire-start
 if [ "$(tty)" = /dev/tty1 ] && sway-start -w; then exec sway-start; fi
 ```
 
-For the graphics of the ThinkPad L480: i915-firmware, which GRUB loads if
-`/boot/grub/grub.cfg` names it (see `/usr/share/kosmos/grub.cfg`).
+Copy `/usr/share/kosmos/grub.cfg` to `/boot/grub/grub.cfg` for the menu of
+this version: its "previous kernel" entry loads the same early files as the
+first one.
 
 `kosmos-explorer` is written in Rust. Its recipe downloads the official
 compiler, uses it and throws it away: Kosmos has no Rust.

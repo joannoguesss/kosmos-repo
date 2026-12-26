@@ -79,7 +79,7 @@ pub fn put_as(src: &Path, original: &Path, root: bool) -> io::Result<()> {
         return Err(io::Error::other("something is mounted inside it"));
     }
     if !can_hold(src) {
-        return Err(io::Error::other("this disk has no trash"));
+        return Err(io::Error::other("Blackhole does not reach this disk"));
     }
     let base = original.file_name().ok_or(ErrorKind::InvalidInput)?;
     let t = now();
@@ -127,7 +127,7 @@ pub fn put_as(src: &Path, original: &Path, root: bool) -> io::Result<()> {
         }
         return moved;
     }
-    Err(io::Error::other("the trash is full of equal names"))
+    Err(io::Error::other("Blackhole is full of equal names"))
 }
 
 pub fn list() -> Vec<Trashed> {

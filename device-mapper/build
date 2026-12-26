@@ -1,0 +1,5 @@
+# Only the device-mapper of LVM2: cryptsetup needs nothing else.
+PATH=$PATH:/usr/sbin ./configure --prefix=/usr --enable-pkgconfig \
+	--enable-udev_sync --disable-aio
+make device-mapper
+make DESTDIR="$1" install_device-mapper

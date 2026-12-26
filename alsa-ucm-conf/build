@@ -1,0 +1,4 @@
+# How to wire up each sound card; SOF cards are silent without it.
+mkdir -p "$1/usr/share/alsa" "$1/usr/share/licenses/alsa-ucm-conf"
+cp -a ucm2 "$1/usr/share/alsa/"
+cp LICENSE "$1/usr/share/licenses/alsa-ucm-conf/"
